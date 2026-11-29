@@ -1,3 +1,7 @@
+## v1.1.2 (2026-11-29)
+### Fixes
+- complete citations at line end ([cade472](https://github.com/phrmendes/bib.nvim/commit/cade472f78fc0fd4ade5b61fb081ab0a2873fade))
+
 ## v1.1.1 (2026-11-27)
 ### Fixes
 - skip spell checking on citation keys ([0899db5](https://github.com/phrmendes/bib.nvim/commit/0899db5e55356302dfd9e59209dba75ad7eff64a))
