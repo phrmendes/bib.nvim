@@ -61,6 +61,110 @@ vim
 
 T["lsp_handlers"] = test.new_set()
 
+vim
+  .iter({
+    { name = "a bare citation at line end", line = "Veja @", prefix = "" },
+    { name = "a citation prefix at line end", line = "Veja @smi", prefix = "smi" },
+    { name = "a UTF-8 citation prefix at line end", line = "é @smi", prefix = "smi" },
+    { name = "a citation on the last line of a paragraph", line = "é Veja @smi", prefix = "smi", before = "Earlier text\n" },
+    { name = "a citation before following text", line = "Veja @smi mais texto", prefix = "smi" },
+    { name = "a citation before a closing bracket", line = "Veja [@smi]", prefix = "smi" },
+  })
+  :each(function(case)
+    T["lsp_handlers"]["completion handles " .. case.name] = function()
+      local at = assert(case.line:find("@", 1, true))
+      local row = case.before and 5 or 4
+      local cursor = at + #case.prefix
+      setup_handler("---\nbibliography: refs.bib\n---\n\n" .. (case.before or "") .. case.line)
+
+      local response = u.lsp_request(child, "textDocument/completion", { line = row, character = cursor })
+      eq(response.err, vim.NIL)
+      eq(#response.result.items, 1)
+      eq(response.result.items[1].textEdit.newText, "smith2020")
+      eq(response.result.items[1].textEdit.range, {
+        start = { line = row, character = at },
+        ["end"] = { line = row, character = cursor },
+      })
+    end
+  end)
+
+T["lsp_handlers"]["completion offers every bibliography entry after a bare citation at line end"] = function()
+  local dir = u.temp_dir()
+  local refs, md = vim.fs.joinpath(dir, "refs.bib"), vim.fs.joinpath(dir, "paper.md")
+  local entries = { entry, "@book{glaus2024, title = {Glaus}}" }
+  for index = 1, 6 do
+    table.insert(entries, string.format("@book{other%d, title = {Other}}", index))
+  end
+  u.write_file(child, refs, table.concat(entries, "\n"))
+  u.write_file(child, md, "---\nbibliography: refs.bib\n---\n\nVeja @")
+  child.lua(string.format("vim.cmd.edit(%q); require('bib').setup({ zotero = { database = %q } })", md, vim.fs.joinpath(dir, "missing.sqlite")))
+
+  local bare = u.lsp_request(child, "textDocument/completion", { line = 4, character = #"Veja @" })
+  eq(bare.err, vim.NIL)
+  eq(#bare.result.items, 8)
+  vim.iter(bare.result.items):each(function(item)
+    eq(item.textEdit.range, {
+      start = { line = 4, character = #"Veja @" },
+      ["end"] = { line = 4, character = #"Veja @" },
+    })
+  end)
+
+  child.lua([[vim.api.nvim_buf_set_lines(0, 4, 5, false, { "Veja @glaus" })]])
+  local partial = u.lsp_request(child, "textDocument/completion", { line = 4, character = #"Veja @glaus" })
+  eq(partial.err, vim.NIL)
+  eq(#partial.result.items, 1)
+  eq(partial.result.items[1].textEdit.newText, "glaus2024")
+  eq(partial.result.items[1].textEdit.range, {
+    start = { line = 4, character = #"Veja @" },
+    ["end"] = { line = 4, character = #"Veja @glaus" },
+  })
+end
+
+T["lsp_handlers"]["completion retries the preceding inline node at line end"] = function()
+  local line = "Veja @smi"
+  setup_handler("---\nbibliography: refs.bib\n---\n\n" .. line)
+  child.lua([[
+    _G.original_get_node = vim.treesitter.get_node
+    vim.treesitter.get_node = function(opts)
+      if opts.lang == "markdown" and opts.ignore_injections ~= false and opts.pos[1] == 4 and opts.pos[2] == 9 then
+        local previous = vim.tbl_extend("force", opts, { pos = { 4, 8 } })
+        local node = _G.original_get_node(previous)
+        while node and node:type() ~= "paragraph" do node = node:parent() end
+        return node
+      end
+      return _G.original_get_node(opts)
+    end
+  ]])
+  local response = u.lsp_request(child, "textDocument/completion", { line = 4, character = #line })
+  child.lua("vim.treesitter.get_node = _G.original_get_node; _G.original_get_node = nil")
+
+  eq(response.err, vim.NIL)
+  eq(#response.result.items, 1)
+  eq(response.result.items[1].textEdit.newText, "smith2020")
+  eq(response.result.items[1].textEdit.range, {
+    start = { line = 4, character = 6 },
+    ["end"] = { line = 4, character = #line },
+  })
+end
+
+T["lsp_handlers"]["completion avoids non-citation and code positions at line end"] = function()
+  local content = "---\nbibliography: refs.bib\n---\n\n\nOrdinary text\nSee @smi \nSee `@smi`\n```markdown\n@smi\n```"
+  setup_handler(content)
+  local positions = {
+    { line = 4, character = 0 },
+    { line = 5, character = #"Ordinary text" },
+    { line = 6, character = #"See @smi " },
+    { line = 7, character = #"See `@smi" },
+    { line = 7, character = #"See `@smi`" },
+    { line = 9, character = #"@smi" },
+  }
+  vim.iter(positions):each(function(position)
+    local response = u.lsp_request(child, "textDocument/completion", position)
+    eq(response.err, vim.NIL)
+    eq(#response.result.items, 0)
+  end)
+end
+
 T["lsp_handlers"]["completion returns items matching prefix"] = function()
   setup_handler("---\nbibliography: refs.bib\n---\n\nSee @smi")
   local r = u.lsp_request(child, "textDocument/completion", { line = 4, character = 7 })

@@ -101,11 +101,10 @@ handlers["textDocument/completion"] = function(params, callback)
 
       local line = vim.api.nvim_buf_get_lines(bufnr, lnum, lnum + 1, false)[1] or ""
       local cursor = char + 1
-      for _, span in ipairs(require("bib.utils.conceal").inline_code_ranges(line)) do
-        if cursor >= span.s and cursor <= span.e then
-          callback(nil, { isIncomplete = false, items = {} })
-          return
-        end
+      local in_code = vim.iter(require("bib.utils.conceal").inline_code_ranges(line)):any(function(span) return cursor >= span.s and cursor <= span.e end)
+      if in_code then
+        callback(nil, { isIncomplete = false, items = {} })
+        return
       end
 
       local word, err = citekey_at(bufnr, lnum, char, true)

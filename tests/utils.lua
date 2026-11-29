@@ -22,9 +22,7 @@ utils.new_child_set = function()
     hooks = {
       pre_case = function() child.restart({ "--noplugin", "-u", "scripts/init.lua" }) end,
       post_case = function()
-        for _, dir in ipairs(temp_dirs) do
-          vim.fn.delete(dir, "rf")
-        end
+        vim.iter(temp_dirs):each(function(dir) vim.fn.delete(dir, "rf") end)
 
         temp_dirs = {}
       end,

@@ -36,13 +36,14 @@ function health.check()
   local config = bib and bib.get() or nil
   local filetypes = config and config.filetypes or require("bib.constants").DEFAULT_FILETYPES
   local markdown, tex = false, false
-  for _, filetype in ipairs(filetypes) do
+
+  vim.iter(filetypes):each(function(filetype)
     if filetype == "tex" then
       tex = true
     else
       markdown = true
     end
-  end
+  end)
 
   if markdown then
     check_parser("markdown", true)

@@ -55,6 +55,24 @@ extractors = {
   end,
 }
 
+--- Find the inline node at a Markdown completion position.
+---@param bufnr integer Buffer handle.
+---@param lnum integer Zero-indexed line.
+---@param col integer Zero-indexed byte column.
+---@param node TSNode|nil Node at the cursor.
+---@return TSNode|nil node Cursor node, or the preceding inline node at line end.
+---@private
+local function completion_node(bufnr, lnum, col, node)
+  if col <= 0 or (node and node:type() == "inline") then return node end
+
+  local line = vim.api.nvim_buf_get_lines(bufnr, lnum, lnum + 1, false)[1] or ""
+  if col ~= #line then return node end
+
+  local previous = vim.treesitter.get_node({ bufnr = bufnr, lang = "markdown", pos = { lnum, col - 1 } })
+  if previous and previous:type() == "inline" then return previous end
+  return node
+end
+
 --- Walk up from cursor position to find and extract a citation key
 ---@param bufnr integer Buffer handle.
 ---@param lnum integer Zero-indexed line.
@@ -69,6 +87,8 @@ local function extract_key(bufnr, lnum, col, partial)
   if not parser then return nil, err or ("Could not create " .. lang .. " parser") end
   parser:parse()
   local node = vim.treesitter.get_node({ bufnr = bufnr, lang = lang, pos = { lnum, col } })
+  if lang == "markdown" and partial then node = completion_node(bufnr, lnum, col, node) end
+
   while node do
     local fn = extractors[node:type()]
     if fn then
