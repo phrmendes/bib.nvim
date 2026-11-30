@@ -1,3 +1,7 @@
+## v1.1.3 (2026-11-30)
+### Fixes
+- preserve search context and enforce strict Lua checks ([dba6259](https://github.com/phrmendes/bib.nvim/commit/dba62597c121ebc956ec9c619736ba0561699246))
+
 ## v1.1.2 (2026-11-29)
 ### Fixes
 - complete citations at line end ([cade472](https://github.com/phrmendes/bib.nvim/commit/cade472f78fc0fd4ade5b61fb081ab0a2873fade))
