@@ -4,7 +4,6 @@ local position = require("bib.utils.lsp").position
 local citekey = require("bib.utils.lsp").citekey
 local citekey_at = require("bib.utils.lsp").citekey_at
 
----@type table
 local lsp = {}
 
 ---@type {name: string, stopped: boolean, backends: table<integer, Backend>, notified: boolean|nil}
@@ -14,8 +13,8 @@ local state = {
   backends = {},
 }
 
----@type table
-local handlers = {}
+local handlers = {} ---@type table<string, BibLspHandler>
+local notifications = {} ---@type table<string, fun()>
 
 --- Return the backend for a buffer.
 ---@param bufnr integer Buffer handle.
@@ -68,7 +67,7 @@ handlers["initialize"] = function(_, callback)
 end
 
 --- Stop the server.
----@param _ any Unused shutdown parameters.
+---@param _ nil Unused shutdown parameters.
 ---@param callback BibLspCallback Receives the shutdown response.
 ---@private
 handlers["shutdown"] = function(_, callback)
@@ -86,7 +85,7 @@ handlers["textDocument/completion"] = function(params, callback)
       local lnum, char, bufnr = position(params)
 
       local lang = vim.bo[bufnr].filetype == "tex" and "latex" or "markdown"
-      local node = vim.treesitter.get_node({ bufnr = bufnr, lang = lang, pos = { lnum, char }, ignore_injections = false })
+      local node = vim.treesitter.get_node({ bufnr = bufnr, lang = lang, pos = { lnum, char }, ignore_injections = false }) ---@type TSNode|nil
 
       local skip = { fenced_code_block = true, code_fence_content = true, code_span = true }
 
@@ -96,7 +95,8 @@ handlers["textDocument/completion"] = function(params, callback)
           return
         end
 
-        node = node:parent()
+        local parent = node:parent() ---@type TSNode|nil
+        node = parent
       end
 
       local line = vim.api.nvim_buf_get_lines(bufnr, lnum, lnum + 1, false)[1] or ""
@@ -135,25 +135,25 @@ handlers["textDocument/completion"] = function(params, callback)
         return
       end
 
-      local items = vim
-        .iter(backend:match(word))
-        :map(function(entry)
-          local label = string.format("%s [%s]", display_key(entry), entry.type)
+      ---@param entry BibEntryLike
+      ---@return lsp.CompletionItem
+      local function completion_item(entry)
+        local label = string.format("%s [%s]", display_key(entry), entry.type)
 
-          if entry.fields.author then label = label .. " " .. entry.fields.author end
+        if entry.fields.author then label = label .. " " .. entry.fields.author end
 
-          if entry.fields.year then label = label .. " (" .. entry.fields.year .. ")" end
+        if entry.fields.year then label = label .. " (" .. entry.fields.year .. ")" end
 
-          if #label > c.COMPLETION_MAX_LABEL then label = label:sub(1, c.COMPLETION_MAX_LABEL - 3) .. "..." end
+        if #label > c.COMPLETION_MAX_LABEL then label = label:sub(1, c.COMPLETION_MAX_LABEL - 3) .. "..." end
 
-          return {
-            label = label,
-            kind = vim.lsp.protocol.CompletionItemKind.Reference,
-            textEdit = { newText = entry.key, range = range },
-            data = { bufnr = bufnr },
-          }
-        end)
-        :totable()
+        return {
+          label = label,
+          kind = vim.lsp.protocol.CompletionItemKind.Reference,
+          textEdit = { newText = entry.key, range = range },
+          data = { bufnr = bufnr },
+        }
+      end
+      local items = vim.iter(backend:match(word)):map(completion_item):totable()
 
       callback(nil, { isIncomplete = false, items = items })
     end)
@@ -293,8 +293,6 @@ handlers["workspace/executeCommand"] = function(params, callback)
   callback(nil, nil)
 end
 
-handlers.notify = {}
-
 --- Create the in-process bibliography server.
 ---@param dispatchers vim.lsp.rpc.Dispatchers Callbacks used to report server events.
 ---@return BibLspServer server In-process LSP server.
@@ -312,7 +310,7 @@ function lsp.server(dispatchers)
       local responded = false
       --- Send at most one response to a request.
       ---@param err lsp.ResponseError|nil LSP error, or nil on success.
-      ---@param result? any Response value, or nil.
+      ---@param result? BibLspResult Response value, or nil.
       ---@private
       local function respond(err, result)
         if responded then return end
@@ -339,7 +337,7 @@ function lsp.server(dispatchers)
         return
       end
 
-      local handler = handlers.notify[method]
+      local handler = notifications[method]
       if not handler then return end
 
       local ok, err = pcall(handler)
@@ -392,8 +390,10 @@ function lsp.attach()
       if name == "" then return end
 
       local written = vim.uv.fs_realpath(name) or vim.fs.normalize(name)
-      local failure
-      vim.iter(pairs(state.backends)):each(function(bufnr, backend)
+      local failure = nil ---@type string|nil
+      ---@param bufnr integer
+      ---@param backend Backend
+      local function reload(bufnr, backend)
         if not backend.path or not vim.api.nvim_buf_is_valid(bufnr) then return end
         local path = vim.uv.fs_realpath(backend.path) or vim.fs.normalize(backend.path)
         if path ~= written then return end
@@ -402,7 +402,8 @@ function lsp.attach()
           vim.lsp.log.warn("[bib.lsp] bibliography reload failed: " .. tostring(err))
           failure = failure or err
         end
-      end)
+      end
+      vim.iter(pairs(state.backends)):each(reload)
       if failure ~= nil then vim.notify("[bib] bibliography reload failed: " .. tostring(failure), vim.log.levels.ERROR) end
     end,
   })

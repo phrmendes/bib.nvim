@@ -32,8 +32,7 @@ function health.check()
     vim.health.error("Neovim 0.12 or newer is required")
   end
 
-  local bib = package.loaded.bib
-  local config = bib and bib.get() or nil
+  local config = type(package.loaded.bib) == "table" and require("bib").get() or nil
   local filetypes = config and config.filetypes or require("bib.constants").DEFAULT_FILETYPES
   local markdown, tex = false, false
 

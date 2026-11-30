@@ -1,4 +1,3 @@
----@type table
 local ts = {}
 
 --- Load a tree-sitter query from a .scm file on the runtimepath
@@ -27,10 +26,12 @@ end
 ---@param q {captures: table<integer, string>} Query whose captures are indexed.
 ---@return table<string, integer> ids Capture names mapped to numeric IDs.
 function ts.capture_ids(q)
-  return vim.iter(pairs(q.captures)):fold({}, function(ids, id, name)
-    ids[name] = id
-    return ids
-  end)
+  local ids = {} ---@type table<string, integer>
+  ---@param id integer
+  ---@param name string
+  local function add(id, name) ids[name] = id end
+  vim.iter(pairs(q.captures)):each(add)
+  return ids
 end
 
 --- Run a tree-sitter query and fold results into an accumulator
@@ -39,13 +40,16 @@ end
 ---@param root TSNode Root node to search.
 ---@param buf integer Buffer that contains the tree.
 ---@param initial T Initial accumulator.
----@param fn fun(acc: T, match: table, ids: table): T Function that combines a match with the accumulator.
+---@param fn fun(acc: T, match: BibTSMatch, ids: table<string, integer>): T Function that combines a match with the accumulator.
 ---@return T result Final accumulator.
 function ts.fold(q, root, buf, initial, fn)
   local ids = ts.capture_ids(q)
   local matches = q:iter_matches(root, buf, 0, -1)
 
-  return vim.iter(matches):fold(initial, function(acc, _, match) return fn(acc, match, ids) end)
+  ---@param _ integer
+  ---@param match BibTSMatch
+  local function fold_match(acc, _, match) return fn(acc, match, ids) end
+  return vim.iter(matches):fold(initial, fold_match)
 end
 
 return ts

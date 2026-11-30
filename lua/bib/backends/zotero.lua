@@ -4,7 +4,7 @@ local db_utils = require("bib.utils.sqlite")
 local read_sql = db_utils.read_sql
 local close_db = db_utils.close_db
 
----@type table
+---@class ZoteroBackend: Backend
 local zotero = {}
 
 ---@type {entries: table<string, ZoteroEntry>, copy: {path: string|nil}}
@@ -25,7 +25,7 @@ local function init_snapshot()
   if not ok then return nil, err or "could not create snapshot directory" end
 
   local snapshot = vim.fs.joinpath(tmpdir, "zotero.db")
-  local register_result
+  local register_result = nil ---@type integer|string|nil
 
   if snapshot ~= nil then
     ok, register_result = pcall(vim.api.nvim_create_autocmd, "VimLeavePre", {
@@ -68,8 +68,8 @@ local function record_failure(failure, message)
 end
 
 --- Finish an unfinished backup and record any error.
----@param defs table SQLite backup functions.
----@param backup any Unfinished backup handle, or nil.
+---@param defs BibSqliteDefs SQLite backup functions.
+---@param backup BibSqliteBackup|nil Unfinished backup handle, or nil.
 ---@param flags {ok: integer, done: integer} SQLite result codes.
 ---@param failure string|nil Primary error, or nil if none occurred.
 ---@return string|nil error Primary or cleanup error, or nil on success.
@@ -91,7 +91,7 @@ end
 ---@return string|nil error Primary or close error, or nil on success.
 ---@private
 local function close_dbs(source, destination, failure)
-  local err
+  local err = nil ---@type string|nil
   if source then
     err = close_db(source)
     if err ~= nil then failure = record_failure(failure, "source close failed: " .. err) end
@@ -106,8 +106,8 @@ local function close_dbs(source, destination, failure)
 end
 
 --- Copy the source DB into a temporary snapshot.
----@param sqlite table SQLite module.
----@param defs table SQLite backup functions.
+---@param sqlite BibSqlite SQLite module.
+---@param defs BibSqliteDefs SQLite backup functions.
 ---@param db_path string Path to the source Zotero DB.
 ---@param tmp string Path for the temporary snapshot.
 ---@return string|nil error Snapshot error, or nil on success.
@@ -115,14 +115,17 @@ end
 local function snapshot_db(sqlite, defs, db_path, tmp)
   ---@type {ok: integer, done: integer}
   local flags = defs.flags
-  local source, destination, backup, failure
+  local source = nil ---@type sqlite_db|nil
+  local destination = nil ---@type sqlite_db|nil
+  local backup = nil ---@type BibSqliteBackup|nil
+  local failure = nil ---@type string|nil
 
   local ok, err = pcall(function()
     source = sqlite.new(db_path, { open_mode = "ro", busy_timeout = 500 })
     destination = sqlite.new(tmp)
 
-    source:open()
-    destination:open()
+    source:open(source.uri)
+    destination:open(destination.uri)
 
     backup = defs.backup_init(destination.conn, "main", source.conn, "main")
 
@@ -147,17 +150,18 @@ local function snapshot_db(sqlite, defs, db_path, tmp)
 end
 
 --- Read items and creators from the snapshot.
----@param sqlite table SQLite module.
+---@param sqlite BibSqlite SQLite module.
 ---@param tmp string Path to the temporary snapshot.
----@return {items: table[], creators: table[]}|nil rows Item and creator rows, or nil on failure.
+---@return {items: BibZoteroItemRow[], creators: BibZoteroCreatorRow[]}|nil rows Item and creator rows, or nil on failure.
 ---@return string|nil error Query error, or nil on success.
 ---@private
 local function query_db(sqlite, tmp)
-  local db, failure
+  local db = nil ---@type sqlite_db|nil
+  local failure = nil ---@type string|nil
 
   local queried, items, creators = pcall(function()
     db = sqlite.new(tmp)
-    db:open()
+    db:open(db.uri)
     return db:eval(read_sql("items")), db:eval(read_sql("creators"))
   end)
 
@@ -177,22 +181,25 @@ local function query_db(sqlite, tmp)
 end
 
 --- Build Zotero entries from item and creator rows.
----@param items table[] Item rows from the snapshot.
----@param creators table[] Creator rows from the snapshot.
+---@param items BibZoteroItemRow[] Item rows from the snapshot.
+---@param creators BibZoteroCreatorRow[] Creator rows from the snapshot.
 ---@return table<string, ZoteroEntry> entries Entries indexed by Zotero item key.
 ---@private
 local function make_entries(items, creators)
-  local entries = {}
-  local item_to_key = {}
+  local entries = {} ---@type table<string, ZoteroEntry>
+  local item_to_key = {} ---@type table<integer, string>
 
-  vim.iter(items):each(function(row)
+  ---@param row BibZoteroItemRow
+  local function add_item(row)
     local key = row.key
-    if not entries[key] then entries[key] = { key = key, type = row.typeName, fields = {} } end
+    if not entries[key] then entries[key] = { key = key, zotkey = key, citekey = key, type = row.typeName, fields = {} } end
     entries[key].fields[row.fieldName] = row.value
     item_to_key[row.itemID] = key
-  end)
+  end
+  vim.iter(items):each(add_item)
 
-  vim.iter(creators):each(function(row)
+  ---@param row BibZoteroCreatorRow
+  local function add_creator(row)
     local key = item_to_key[row.itemID]
     if not key or not entries[key] then return end
 
@@ -202,9 +209,12 @@ local function make_entries(items, creators)
     existing[row.creatorType] = existing[row.creatorType] and existing[row.creatorType] .. ", " .. name or name
     e.creators = existing
     if row.creatorType == "author" then e.fields.author = existing[row.creatorType] end
-  end)
+  end
+  vim.iter(creators):each(add_creator)
 
-  vim.iter(pairs(entries)):each(function(itemID, entry)
+  ---@param itemID string
+  ---@param entry ZoteroEntry
+  local function complete_entry(itemID, entry)
     local citekey = entry.fields.citationKey
 
     if citekey then
@@ -218,14 +228,15 @@ local function make_entries(items, creators)
     entry.zotkey = itemID
 
     if entry.fields.date then entry.fields.year = entry.fields.date:match(patterns.year) end
-  end)
+  end
+  vim.iter(pairs(entries)):each(complete_entry)
 
   return entries
 end
 
 --- Build entries and replace the local snapshot.
----@param sqlite table SQLite module.
----@param defs table SQLite backup functions.
+---@param sqlite BibSqlite SQLite module.
+---@param defs BibSqliteDefs SQLite backup functions.
 ---@param db_path string Path to the source Zotero DB.
 ---@param tmp string Path for the temporary snapshot.
 ---@param snapshot string Path for the local snapshot.
@@ -253,8 +264,9 @@ end
 function zotero.db_path() return state.copy.path or find_zotero_db() end
 
 --- Load state.entries from Zotero SQLite database
+---@param _? integer Unused buffer handle.
 ---@return string|nil error Load error, or nil on success.
-function zotero:load()
+function zotero:load(_)
   local ok, sqlite = pcall(require, "sqlite")
   if not ok then return tostring(sqlite) end
 

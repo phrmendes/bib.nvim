@@ -21,7 +21,8 @@ local function setup_handler(md_content)
   return dir
 end
 
-T["lsp_start"] = test.new_set()
+local start_cases = test.new_set() ---@type table<string, fun()>
+T["lsp_start"] = start_cases
 
 vim
   .iter({
@@ -29,11 +30,12 @@ vim
     { name = "stops client when no backend available", content = nil, expected = false },
   })
   :each(function(c)
-    T["lsp_start"][c.name] = function()
+    start_cases[c.name] = function()
       local dir = u.temp_dir()
       local md = vim.fs.joinpath(dir, "paper.md")
       if c.content then u.write_file(child, vim.fs.joinpath(dir, "refs.bib"), c.content) end
       u.write_file(child, md, c.content and "---\nbibliography: refs.bib\n---\nSee @smith2020." or "# No bib")
+      ---@type boolean
       local has = child.lua(string.format(
         [[
           vim.cmd.edit(%q)
@@ -59,34 +61,37 @@ vim
     end
   end)
 
-T["lsp_handlers"] = test.new_set()
+local handler_cases = test.new_set() ---@type table<string, fun()>
+T["lsp_handlers"] = handler_cases
 
-vim
-  .iter({
-    { name = "a bare citation at line end", line = "Veja @", prefix = "" },
-    { name = "a citation prefix at line end", line = "Veja @smi", prefix = "smi" },
-    { name = "a UTF-8 citation prefix at line end", line = "é @smi", prefix = "smi" },
-    { name = "a citation on the last line of a paragraph", line = "é Veja @smi", prefix = "smi", before = "Earlier text\n" },
-    { name = "a citation before following text", line = "Veja @smi mais texto", prefix = "smi" },
-    { name = "a citation before a closing bracket", line = "Veja [@smi]", prefix = "smi" },
-  })
-  :each(function(case)
-    T["lsp_handlers"]["completion handles " .. case.name] = function()
-      local at = assert(case.line:find("@", 1, true))
-      local row = case.before and 5 or 4
-      local cursor = at + #case.prefix
-      setup_handler("---\nbibliography: refs.bib\n---\n\n" .. (case.before or "") .. case.line)
+---@type {name: string, line: string, prefix: string, before?: string}[]
+local completion_inputs = {
+  { name = "a bare citation at line end", line = "Veja @", prefix = "" },
+  { name = "a citation prefix at line end", line = "Veja @smi", prefix = "smi" },
+  { name = "a UTF-8 citation prefix at line end", line = "é @smi", prefix = "smi" },
+  { name = "a citation on the last line of a paragraph", line = "é Veja @smi", prefix = "smi", before = "Earlier text\n" },
+  { name = "a citation before following text", line = "Veja @smi mais texto", prefix = "smi" },
+  { name = "a citation before a closing bracket", line = "Veja [@smi]", prefix = "smi" },
+}
+---@param case {name: string, line: string, prefix: string, before?: string}
+local function add_completion_case(case)
+  handler_cases["completion handles " .. case.name] = function()
+    local at = assert(case.line:find("@", 1, true))
+    local row = case.before and 5 or 4
+    local cursor = at + #case.prefix
+    setup_handler("---\nbibliography: refs.bib\n---\n\n" .. (case.before or "") .. case.line)
 
-      local response = u.lsp_request(child, "textDocument/completion", { line = row, character = cursor })
-      eq(response.err, vim.NIL)
-      eq(#response.result.items, 1)
-      eq(response.result.items[1].textEdit.newText, "smith2020")
-      eq(response.result.items[1].textEdit.range, {
-        start = { line = row, character = at },
-        ["end"] = { line = row, character = cursor },
-      })
-    end
-  end)
+    local response = u.lsp_request(child, "textDocument/completion", { line = row, character = cursor })
+    eq(response.err, vim.NIL)
+    eq(#response.result.items, 1)
+    eq(response.result.items[1].textEdit.newText, "smith2020")
+    eq(response.result.items[1].textEdit.range, {
+      start = { line = row, character = at },
+      ["end"] = { line = row, character = cursor },
+    })
+  end
+end
+vim.iter(completion_inputs):each(add_completion_case)
 
 T["lsp_handlers"]["completion offers every bibliography entry after a bare citation at line end"] = function()
   local dir = u.temp_dir()
@@ -207,6 +212,7 @@ end
 
 T["lsp_handlers"]["initialize advertises utf-8 position encoding"] = function()
   setup_handler("---\nbibliography: refs.bib\n---\n\nSee @smith2020")
+  ---@type string
   local encoding = child.lua([[
     local client
     assert(vim.wait(3000, function()
@@ -249,7 +255,7 @@ T["lsp_handlers"]["hover returns formatted content"] = function()
   local r = u.lsp_request(child, "textDocument/hover", { line = 4, character = 12 })
 
   eq(r.err, vim.NIL)
-  local value = r.result.contents.value
+  local value = r.result.contents.value ---@type string
 
   eq(value:find("John Smith") ~= nil, true)
   eq(value:find("Test") ~= nil, true)
@@ -311,6 +317,7 @@ T["lsp_handlers"]["resolves completion from its source buffer"] = function()
   u.write_file(child, md_a, "---\nbibliography: a.bib\n---\n\nSee @sa")
   u.write_file(child, md_b, "---\nbibliography: b.bib\n---\n\nSee @sa")
 
+  ---@type {first: {items: table[]}, second: {items: table[]}, resolved: {documentation: {value: string}}}
   local result = child.lua(string.format(
     [[
       require("bib").setup({ zotero = { database = %q } })
@@ -365,7 +372,7 @@ vim
     { name = "query and close failures", failure = "query_close", notification = "injected query failure", warning = "injected close failure" },
   })
   :each(function(case)
-    T["lsp_handlers"]["code action reports " .. case.name .. " and recovers"] = function()
+    handler_cases["code action reports " .. case.name .. " and recovers"] = function()
       local dir = u.temp_dir()
       local db = u.setup_zotero_db(child, dir)
       local md = vim.fs.joinpath(dir, "paper.md")
@@ -402,6 +409,7 @@ vim
         case.failure
       ))
       local response = u.lsp_request(child, "textDocument/codeAction", position)
+      ---@type {messages: string[], warnings: string[]}
       local recorded = child.lua([[_G.restore_sqlite(); return { messages = _G.messages, warnings = _G.warnings }]])
 
       eq(response.calls, 1)
@@ -449,6 +457,7 @@ end
 
 T["lsp_handlers"]["unknown requests return one empty response"] = function()
   setup_handler("---\nbibliography: refs.bib\n---\n\nSee @smi")
+  ---@type {accepted: boolean, calls: integer, response: {err: userdata, value: userdata}}
   local result = child.lua([[
     local client
     assert(vim.wait(3000, function()
@@ -495,6 +504,7 @@ T["lsp_handlers"]["Zotero note conversion does not block code actions"] = functi
   u.write_file(child, md, "# Hello\n\nSee @ABC123#smith2020.")
   child.lua(string.format("vim.cmd.edit(%q)", md))
   child.lua(string.format("require('bib').setup({ zotero = { database = %q } })", db_path))
+  ---@type {ok: boolean, pending: boolean, text: string}
   local result = child.lua([[
     local client
     assert(vim.wait(3000, function()
@@ -558,6 +568,7 @@ T["lsp_handlers"]["note conversion preserves order and falls back after timeout"
   local db_path = u.setup_zotero_db(child, dir)
   local md = vim.fs.joinpath(dir, "paper.md")
   u.write_file(child, md, "# Hello\n\nSee @ABC123#smith2020.")
+  ---@type {first: string, second: string, timeout: integer, text: string}
   local result = child.lua(string.format(
     [[
       local db = require("sqlite").new(%q)
@@ -609,6 +620,7 @@ T["lsp_start"]["a buffer without a backend does not stop a shared client"] = fun
   u.write_file(child, vim.fs.joinpath(dir, "refs.bib"), entry)
   u.write_file(child, first, "---\nbibliography: refs.bib\n---\n\nSee @smi")
   u.write_file(child, second, "# No bibliography")
+  ---@type {alive: boolean, count: integer}
   local result = child.lua(string.format(
     [[
       local second = %q
@@ -657,6 +669,7 @@ T["lsp_handlers"]["saving a bibliography refreshes only its dependent buffers"] 
   u.write_file(child, unrelated, "---\nbibliography: other.bib\n---\n\nSee @other.")
   u.write_file(child, zotero_doc, "# Zotero\n\nSee @ABC123#smith2020.")
   local db = u.setup_zotero_db(child, zotero)
+  ---@type {first: string, second: string, other: string, zotero: string}
   local result = child.lua(string.format(
     [[
       require("bib").setup({ zotero = { database = %q } })
@@ -711,6 +724,7 @@ T["lsp_handlers"]["reports returned and thrown PDF open errors"] = function()
   local dir = setup_handler("---\nbibliography: refs.bib\n---\n\nSee @smith2020")
   local pdf = vim.fs.joinpath(dir, "test.pdf")
   u.write_file(child, pdf, "%PDF-1.4\n%%EOF")
+  ---@type {messages: string[], responses: (string|userdata)[]}
   local result = child.lua(string.format(
     [[
       local client
@@ -739,9 +753,10 @@ T["lsp_handlers"]["reports returned and thrown PDF open errors"] = function()
   ))
 
   eq(#result.responses, 3)
-  eq(type(result.responses[1]), "string")
-  eq(result.responses[1]:find("no handler", 1, true) ~= nil, true)
-  eq(result.responses[2]:find("spawn failed", 1, true) ~= nil, true)
+  local first, second = result.responses[1], result.responses[2]
+  assert(type(first) == "string" and type(second) == "string")
+  eq(first:find("no handler", 1, true) ~= nil, true)
+  eq(second:find("spawn failed", 1, true) ~= nil, true)
   eq(result.responses[3], vim.NIL)
   eq(#result.messages, 2)
   eq(result.messages[1]:find("no handler", 1, true) ~= nil, true)
@@ -750,6 +765,7 @@ end
 
 T["lsp_handlers"]["rejects a non-string PDF path"] = function()
   setup_handler("---\nbibliography: refs.bib\n---\n\nSee @smith2020")
+  ---@type {opened: string[], codes: integer[]}
   local result = child.lua([[
     local client
     assert(vim.wait(3000, function()
@@ -779,6 +795,7 @@ T["lsp_start"]["logs the missing bibliography parser when no backend loads"] = f
   local md = vim.fs.joinpath(dir, "paper.md")
   u.write_file(child, vim.fs.joinpath(dir, "refs.bib"), entry)
   u.write_file(child, md, "---\nbibliography: refs.bib\n---\n")
+  ---@type {shown: boolean, logged: boolean}
   local result = child.lua(string.format(
     [[
       local original = vim.treesitter.get_parser
@@ -843,7 +860,7 @@ T["lsp_handlers"]["LaTeX citation lookup selects the key under the cursor"] = fu
 end
 
 vim.iter({ "textDocument/hover", "textDocument/completion", "textDocument/definition", "textDocument/codeAction" }):each(function(method)
-  T["lsp_handlers"][method .. " reports returned citation parser errors once"] = function()
+  handler_cases[method .. " reports returned citation parser errors once"] = function()
     setup_handler("---\nbibliography: refs.bib\n---\n\nSee @smith2020\n")
     u.lsp_request(child, "textDocument/hover", { line = 4, character = 8 })
     child.lua([[
@@ -869,6 +886,7 @@ T["lsp_handlers"]["returned parser errors preserve the previous bibliography on 
   child.lua(string.format("require('bib').setup({ zotero = { database = %q } }); vim.cmd.edit(%q)", vim.fs.joinpath(dir, "missing.sqlite"), md))
   local position = { line = 4, character = 8 }
   eq(u.lsp_request(child, "textDocument/definition", position).result.uri, vim.uri_from_fname(refs))
+  ---@type string[]
   local messages = child.lua([[
     local original = vim.treesitter.get_parser
     vim.treesitter.get_parser = function(bufnr, lang, ...)
@@ -898,6 +916,7 @@ T["lsp_handlers"]["document save preserves the previous bibliography when reload
   child.lua(string.format("require('bib').setup({ zotero = { database = %q } }); vim.cmd.edit(%q)", vim.fs.joinpath(dir, "missing.sqlite"), md))
   local position = { line = 4, character = 8 }
   eq(u.lsp_request(child, "textDocument/definition", position).result.uri, vim.uri_from_fname(first))
+  ---@type string[]
   local messages = child.lua([[
     vim.api.nvim_buf_set_lines(0, 1, 2, false, { "bibliography: next.bib" })
     local original = vim.treesitter.get_parser
@@ -925,6 +944,7 @@ T["lsp_handlers"]["bibliography save reports one reload error and preserves depe
   u.write_file(child, refs, entry)
   u.write_file(child, first, "---\nbibliography: refs.bib\n---\n\nSee @smith2020.")
   u.write_file(child, second, "---\nbibliography: refs.bib\n---\n\nSee @smith2020.")
+  ---@type {first: string, second: string, messages: string[]}
   local result = child.lua(string.format(
     [[
       require("bib").setup({ zotero = { database = %q } })

@@ -3,6 +3,7 @@ bib	bib.txt	/*bib*
 bib-actions	bib.txt	/*bib-actions*
 bib-bibliography	bib.txt	/*bib-bibliography*
 bib-commands	bib.txt	/*bib-commands*
+bib-development	bib.txt	/*bib-development*
 bib-requirements	bib.txt	/*bib-requirements*
 bib-setup	bib.txt	/*bib-setup*
 bib-troubleshooting	bib.txt	/*bib-troubleshooting*

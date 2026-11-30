@@ -1,4 +1,3 @@
----@type table
 local constants = {}
 
 ---@type string[]

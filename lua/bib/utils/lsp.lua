@@ -1,6 +1,5 @@
 local patterns = require("bib.patterns")
 
----@type table
 local lsp = {}
 
 ---@type table<string, fun(node: TSNode, bufnr: integer, prefix_col: integer|nil, full_col: integer, lnum: integer): string|nil>

@@ -3,6 +3,9 @@
 ---@field type string The entry type (article, book, etc.)
 ---@field fields table<string, string> Field name -> value
 ---@field line integer Line number in the .bib file (1-indexed)
+---@field zotkey nil
+---@field citekey nil
+---@field creators nil
 
 ---@class ZoteroEntry
 ---@field key string Composite key (itemID#citekey)
@@ -10,14 +13,14 @@
 ---@field citekey string Clean citation key (smith2020)
 ---@field type string Entry type (journalArticle, book, etc.)
 ---@field fields table<string, string> Field name -> value
----@field creators table<string, string> Creator type -> comma-separated names
+---@field creators? table<string, string> Creator type -> comma-separated names
 
 ---@class Backend
 ---@field path? string
 ---@field load fun(self: Backend, bufnr: integer): string|nil
 ---@field match fun(self: Backend, prefix: string): BibEntry[] | ZoteroEntry[]
 ---@field get fun(self: Backend, key: string): BibEntry | ZoteroEntry | nil
----@field definition fun(self: Backend, key: string): {uri: string, range: table?} | nil
+---@field definition fun(self: Backend, key: string): {uri: string, range: lsp.Range?} | nil
 ---@field hover fun(self: Backend, key: string): string | nil
 ---@field search fun(self: Backend, query: string): BibEntry[] | ZoteroEntry[]
 ---@field all fun(self: Backend): BibEntry[] | ZoteroEntry[]

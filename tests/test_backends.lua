@@ -18,14 +18,16 @@ local function open_citation()
   return refs
 end
 
-T["query_errors"] = test.new_set()
+local query_cases = test.new_set() ---@type table<string, fun()>
+T["query_errors"] = query_cases
 
 vim.iter({ { name = "strings", marker = "(string" }, { name = "entries", marker = "(entry" } }):each(function(case)
-  T["query_errors"][case.name .. " query failures reach the command"] = function()
+  query_cases[case.name .. " query failures reach the command"] = function()
     local dir = u.temp_dir()
     local md = vim.fs.joinpath(dir, "paper.md")
     u.write_file(child, vim.fs.joinpath(dir, "refs.bib"), entry)
     u.write_file(child, md, "---\nbibliography: refs.bib\n---\n\nSee @smith2020.")
+    ---@type {messages: string[], warnings: string[]}
     local result = child.lua(string.format(
       [[
         local parse = vim.treesitter.query.parse
@@ -54,15 +56,17 @@ vim.iter({ { name = "strings", marker = "(string" }, { name = "entries", marker 
   end
 end)
 
-T["parser_returns"] = test.new_set()
+local parser_cases = test.new_set() ---@type table<string, fun()>
+T["parser_returns"] = parser_cases
 
 vim.iter({ "bibtex", "markdown", "yaml", "latex" }):each(function(language)
-  T["parser_returns"][language .. " reports a parser error without leaking buffers"] = function()
+  parser_cases[language .. " reports a parser error without leaking buffers"] = function()
     local dir = u.temp_dir()
     local path = vim.fs.joinpath(dir, language == "latex" and "paper.tex" or "paper.md")
     local content = language == "latex" and "\\bibliography{refs}\n\\begin{document}\nSee \\cite{smith2020}.\n\\end{document}" or "---\nbibliography: refs.bib\n---\n\nSee @smith2020."
     u.write_file(child, vim.fs.joinpath(dir, "refs.bib"), entry)
     u.write_file(child, path, content)
+    ---@type {before: integer, after: integer, messages: string[], warnings: string[]}
     local result = child.lua(string.format(
       [[
         local language, path = %q, %q
@@ -93,7 +97,8 @@ vim.iter({ "bibtex", "markdown", "yaml", "latex" }):each(function(language)
   end
 end)
 
-T["load"] = test.new_set()
+local load_cases = test.new_set() ---@type table<string, fun()>
+T["load"] = load_cases
 
 vim
   .iter({
@@ -101,11 +106,12 @@ vim
     { name = "search reports when no backend has entries", has_bib = false },
   })
   :each(function(case)
-    T["load"][case.name] = function()
+    load_cases[case.name] = function()
       local dir = u.temp_dir()
       local md = vim.fs.joinpath(dir, "paper.md")
       if case.has_bib then u.write_file(child, vim.fs.joinpath(dir, "refs.bib"), entry) end
       u.write_file(child, md, case.has_bib and "---\nbibliography: refs.bib\n---\n" or "# No bib")
+      ---@type {count: integer, missing: boolean}
       local result = child.lua(string.format(
         [[
           local items, messages = nil, {}
@@ -136,6 +142,7 @@ T["parse"]["reload preserves an open modified bibliography buffer"] = function()
   local position = { line = 4, character = 8 }
   eq(u.lsp_request(child, "textDocument/definition", position).result.uri, vim.uri_from_fname(bib_path))
 
+  ---@type integer
   local bib_buf = child.lua(string.format(
     [[
       vim.cmd.edit(%q)
@@ -157,6 +164,7 @@ end
 
 T["parse"]["deletes its scratch buffer when the parser fails"] = function()
   local refs = open_citation()
+  ---@type {before: integer, after: integer, messages: string[], warnings: string[]|nil}
   local result = child.lua([[
     local before = #vim.api.nvim_list_bufs()
     local original = vim.treesitter.get_parser
@@ -225,7 +233,8 @@ T["parse"]["resolves shared macros across multiple entries and fields"] = functi
   eq(second.result.contents.value, "# Expanded - Second")
 end
 
-T["resolve concatenation"] = test.new_set()
+local concat_cases = test.new_set() ---@type table<string, fun()>
+T["resolve concatenation"] = concat_cases
 
 vim
   .iter({
@@ -234,7 +243,7 @@ vim
     { name = "escaped quotes keep the hash quoted", value = [=["left\"#right" # journal]=], expected = [=[left\"#rightExpanded]=] },
   })
   :each(function(case)
-    T["resolve concatenation"][case.name] = function()
+    concat_cases[case.name] = function()
       local dir = u.temp_dir()
       local refs = vim.fs.joinpath(dir, "refs.bib")
       local md = vim.fs.joinpath(dir, "paper.md")
@@ -250,6 +259,7 @@ vim
 
 T["parse"]["missing YAML parser reports the error and deletes its scratch buffer"] = function()
   local refs = open_citation()
+  ---@type {before: integer, after: integer, messages: string[], warnings: string[]|nil}
   local result = child.lua([[
     local before = #vim.api.nvim_list_bufs()
     local original = vim.treesitter.get_parser
@@ -272,6 +282,7 @@ end
 
 T["parse"]["deletes its scratch buffer when buffer setup fails"] = function()
   local refs = open_citation()
+  ---@type {before: integer, after: integer, messages: string[], warnings: string[]|nil}
   local result = child.lua([[
     local before = #vim.api.nvim_list_bufs()
     local original = vim.api.nvim_buf_set_lines
@@ -300,6 +311,7 @@ T["load"]["an unreadable bibliography preserves the previous entries"] = functio
   child.lua(string.format("require('bib').setup({ zotero = { database = %q } }); vim.cmd.edit(%q)", vim.fs.joinpath(dir, "missing.sqlite"), md))
   local position = { line = 4, character = 8 }
   eq(u.lsp_request(child, "textDocument/definition", position).result.uri, vim.uri_from_fname(refs))
+  ---@type string[]
   local messages = child.lua(string.format(
     [[
       local original = vim.fn.filereadable
@@ -323,6 +335,7 @@ end
 
 T["parse"]["scratch cleanup failure preserves the previous bibliography"] = function()
   local refs = open_citation()
+  ---@type {before: integer, after: integer, messages: string[], warnings: string[]|nil}
   local result = child.lua([[
     local before = #vim.api.nvim_list_bufs()
     local delete = vim.api.nvim_buf_delete
@@ -347,6 +360,7 @@ end
 
 T["parse"]["scratch cleanup failure does not replace the setup error"] = function()
   local refs = open_citation()
+  ---@type {before: integer, after: integer, messages: string[], warnings: string[]}
   local result = child.lua([[
     local before = #vim.api.nvim_list_bufs()
     local set_lines, delete = vim.api.nvim_buf_set_lines, vim.api.nvim_buf_delete
@@ -381,6 +395,7 @@ end
 
 T["parse"]["YAML scratch cleanup preserves the parser error"] = function()
   local refs = open_citation()
+  ---@type {before: integer, after: integer, messages: string[], warnings: string[]}
   local result = child.lua([[
     local before = #vim.api.nvim_list_bufs()
     local get_parser, delete = vim.treesitter.get_parser, vim.api.nvim_buf_delete

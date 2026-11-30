@@ -2,18 +2,17 @@ local backends = require("bib.utils.backends")
 local db_utils = require("bib.utils.sqlite")
 local patterns = require("bib.patterns")
 
----@type table
 local actions = {}
 
 --- Read attachments and notes through an open database handle.
 ---@param db sqlite_db Open Zotero DB handle.
 ---@param entry BibEntry|ZoteroEntry Citation entry with a Zotero key.
----@return {actions: table[], notes: table|boolean} result Code actions and note rows.
+---@return {actions: lsp.CodeAction[], notes: BibNoteRow[]|boolean} result Code actions and note rows.
 ---@private
 local function query_zotero(db, entry)
-  local result = {}
+  local result = {} ---@type lsp.CodeAction[]
 
-  local pdfs = db:eval(db_utils.read_sql("attachments"), { key = entry.zotkey })
+  local pdfs = db:eval(db_utils.read_sql("attachments"), { key = entry.zotkey }) ---@type BibAttachmentRow[]|boolean
 
   if type(pdfs) == "table" and #pdfs > 0 then
     local pdf_path = pdfs[1].path
@@ -37,14 +36,18 @@ end
 --- Read actions and notes from a Zotero database.
 ---@param db_path string Path to the Zotero database.
 ---@param entry BibEntry|ZoteroEntry Citation entry with a Zotero key.
----@return {actions: table[], notes: table|boolean}|nil result Code actions and notes, or nil on failure.
+---@return {actions: lsp.CodeAction[], notes: BibNoteRow[]|boolean}|nil result Code actions and notes, or nil on failure.
 ---@return lsp.ResponseError|nil error DB close error, or nil otherwise.
 ---@private
 local function read_zotero(db_path, entry)
-  local db, close_err
+  local db = nil ---@type sqlite_db|nil
+  local close_err = nil ---@type string|nil
   local ok, err = pcall(function()
-    db = require("sqlite").new(db_path)
-    db:open({ busy_timeout = 500 })
+    local sqlite = require("sqlite")
+    if type(sqlite.new) ~= "function" then error("sqlite.new is unavailable") end
+    local opened = sqlite.new(db_path) ---@type sqlite_db
+    db = opened
+    db:open(db_path)
   end)
 
   if not ok or not db then
@@ -73,15 +76,15 @@ local function read_zotero(db_path, entry)
 end
 
 --- Convert notes and append their code action.
----@param items table[] Existing code actions.
----@param notes table|boolean Zotero note rows, or a boolean when no rows exist.
----@param params table LSP code action params.
----@param callback fun(actions: table[]|nil, err?: lsp.ResponseError) Receives actions or an LSP error.
+---@param items lsp.CodeAction[] Existing code actions.
+---@param notes BibNoteRow[]|boolean Zotero note rows, or a boolean when no rows exist.
+---@param params lsp.CodeActionParams LSP code action params.
+---@param callback fun(actions: lsp.CodeAction[]|nil, err?: lsp.ResponseError) Receives actions or an LSP error.
 ---@private
 local function append_notes(items, notes, params, callback)
   if type(notes) ~= "table" or #notes == 0 then return callback(items) end
 
-  local lines = {}
+  local lines = {} ---@type string[]
   --- Convert Zotero notes into a code action.
   ---@param index integer One-indexed note to convert.
   ---@private
@@ -127,8 +130,8 @@ end
 
 --- Get code actions for a Zotero entry.
 ---@param entry BibEntry|ZoteroEntry Citation entry for the action.
----@param params table LSP code action params.
----@param callback fun(actions: table[]|nil, err?: lsp.ResponseError) Receives actions or an LSP error.
+---@param params lsp.CodeActionParams LSP code action params.
+---@param callback fun(actions: lsp.CodeAction[]|nil, err?: lsp.ResponseError) Receives actions or an LSP error.
 function actions.for_entry(entry, params, callback)
   if not entry.zotkey then return callback({}) end
 

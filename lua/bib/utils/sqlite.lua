@@ -1,4 +1,3 @@
----@type table
 local sqlite = {}
 
 --- Close a DB and return any error.

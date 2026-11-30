@@ -1,7 +1,7 @@
 local ts = require("bib.ts")
-local markdown_frontmatter, yaml_field
+local markdown_frontmatter = nil ---@type vim.treesitter.Query|nil
+local yaml_field = nil ---@type vim.treesitter.Query|nil
 
----@type table
 local yaml = {}
 
 --- Get a field from YAML frontmatter
@@ -24,14 +24,18 @@ function yaml.field(field, bufnr)
     markdown_frontmatter = query
   end
 
-  local value
+  local value = nil ---@type string|nil
   ok, value, err = pcall(function()
     local matches = query:iter_matches(parser:parse()[1]:root(), bufnr, 0, -1)
-    local found, failure
-    vim.iter(matches):find(function(_, match)
+    local found = nil ---@type string|nil
+    local failure = nil ---@type string|nil
+    ---@param _ integer
+    ---@param match BibTSMatch
+    local function find_match(_, match)
       found, failure = yaml.parse_text(vim.treesitter.get_node_text(match[1][1], bufnr), field)
       return found ~= nil or failure ~= nil
-    end)
+    end
+    vim.iter(matches):find(find_match)
     return found, failure
   end)
 

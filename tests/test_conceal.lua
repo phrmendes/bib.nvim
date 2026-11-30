@@ -4,11 +4,12 @@ local eq = test.expect.equality
 
 local child, T = u.new_child_set()
 
-T["conceal"] = test.new_set()
+local conceal_cases = test.new_set() ---@type table<string, fun()>
+T["conceal"] = conceal_cases
 
 --- Create a document and collect citation marks.
 ---@param content string
----@return table[]
+---@return BibTestExtmark[]
 local function setup_conceal(content)
   local dir = u.temp_dir()
   local md = vim.fs.joinpath(dir, "paper.md")
@@ -25,7 +26,7 @@ end
 
 --- Compare rendered characters with spelling enabled and disabled.
 ---@param columns integer[] One-indexed byte columns.
----@return {enabled: table[], disabled: table[]} attributes Screen characters and attributes.
+---@return {enabled: {char: string, attr: integer}[], disabled: {char: string, attr: integer}[]} attributes Screen characters and attributes.
 local function spell_attributes(columns)
   return child.lua(
     [[
@@ -53,25 +54,25 @@ local function spell_attributes(columns)
 end
 
 --- Return a mark start column.
----@param marks table[]
+---@param marks BibTestExtmark[]
 ---@param i integer
 ---@return integer
 local function col(marks, i) return marks[i][3] end
 
 --- Return a mark end column.
----@param marks table[]
+---@param marks BibTestExtmark[]
 ---@param i integer
 ---@return integer|nil
 local function end_col(marks, i) return marks[i][4].end_col end
 
 --- Return a mark highlight group.
----@param marks table[]
+---@param marks BibTestExtmark[]
 ---@param i integer
 ---@return string|nil
 local function hl(marks, i) return marks[i][4].hl_group end
 
 --- Return a mark conceal value.
----@param marks table[]
+---@param marks BibTestExtmark[]
 ---@param i integer
 ---@return string|nil
 local function conceal(marks, i) return marks[i][4].conceal end
@@ -136,6 +137,7 @@ T["conceal"]["extmarks update after editing a citation"] = function()
     end))
   ]])
 
+  ---@type BibTestExtmark[]
   local extmarks = child.lua([[
     local ns = vim.api.nvim_get_namespaces()["bib_conceal"]
     local marks = vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, { details = true })
@@ -157,6 +159,7 @@ T["conceal"]["extmarks persist after BufWritePost"] = function()
 
   child.lua("vim.cmd.write()")
 
+  ---@type BibTestExtmark[]
   local marks = child.lua([[
     local ns = vim.api.nvim_get_namespaces()["bib_conceal"]
     local marks = vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, { details = true })
@@ -192,10 +195,11 @@ T["conceal"]["marks citations outside multiple inline code spans"] = function()
 end
 
 vim.iter({ "throws", "returns nil" }):each(function(failure)
-  T["conceal"]["falls back when the host Tree-sitter lookup " .. failure] = function()
+  conceal_cases["falls back when the host Tree-sitter lookup " .. failure] = function()
     local dir = u.temp_dir()
     local md = vim.fs.joinpath(dir, "paper.md")
     u.write_file(child, md, "```markdown\n@hidden\n```\n\n@visible")
+    ---@type {[1]: integer, [2]: integer, [3]: integer}[]
     local marks = child.lua(string.format(
       [[
         require("bib").setup({ zotero = { database = %q } })
@@ -275,6 +279,7 @@ T["conceal"]["ignores unconfigured filetypes"] = function()
   local dir = u.temp_dir()
   local path = vim.fs.joinpath(dir, "paper.py")
   u.write_file(child, path, "# see @decorator for details")
+  ---@type {filetype: string, marks: {[1]: integer, [2]: integer, [3]: integer}[]}
   local result = child.lua(string.format(
     [[
       require("bib").setup({ zotero = { database = %q } })

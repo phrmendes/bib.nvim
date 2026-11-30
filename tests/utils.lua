@@ -1,8 +1,7 @@
----@diagnostic disable: param-type-mismatch
 local test = require("mini.test")
 
 local utils = {}
-local temp_dirs = {}
+local temp_dirs = {} ---@type string[]
 
 --- Create a temporary directory for a test.
 ---@return string
@@ -13,18 +12,80 @@ utils.temp_dir = function()
   return dir
 end
 
+---@return string|nil error
+local function remove_temp_dirs()
+  local failure = nil ---@type string|nil
+  vim.iter(temp_dirs):each(function(dir)
+    local stat, stat_err, code = vim.uv.fs_stat(dir)
+    if not stat then
+      if code ~= "ENOENT" then failure = failure or ("Could not inspect " .. dir .. ": " .. tostring(stat_err)) end
+      return
+    end
+    local ok, result = pcall(vim.fn.delete, dir, "rf")
+    if not ok or result ~= 0 then failure = failure or ("Could not remove " .. dir .. ": " .. tostring(result)) end
+  end)
+  temp_dirs = {}
+  return failure
+end
+
 --- Create a child Neovim test set with cleanup hooks.
 ---@return MiniTest.child
----@return table
+---@return BibTestSet
 utils.new_child_set = function()
   local child = test.new_child_neovim()
+  ---@type BibTestSet
   local T = test.new_set({
     hooks = {
-      pre_case = function() child.restart({ "--noplugin", "-u", "scripts/init.lua" }) end,
+      pre_case = function()
+        local root = utils.temp_dir()
+        local keys = { "HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_DATA_DIRS", "XDG_CONFIG_DIRS" } ---@type string[]
+        local values = {
+          root,
+          vim.fs.joinpath(root, "data"),
+          vim.fs.joinpath(root, "config"),
+          vim.fs.joinpath(root, "state"),
+          vim.fs.joinpath(root, "cache"),
+          vim.fs.joinpath(root, "system-data"),
+          vim.fs.joinpath(root, "system-config"),
+        } ---@type string[]
+        local previous = vim.uv.os_environ()
+        ---@param i integer
+        ---@param key string
+        local function set_env(i, key) assert(vim.uv.os_setenv(key, values[i])) end
+        local ok, err = pcall(function()
+          vim.iter(keys):enumerate():each(set_env)
+          child.restart({ "--noplugin", "-u", "scripts/init.lua" })
+        end)
+        local restore_error = nil ---@type string|nil
+        ---@param key string
+        local function restore_env(key)
+          local value = previous[key]
+          local restored = false ---@type boolean|nil
+          local failure = nil ---@type string|nil
+          if value == nil then
+            restored, failure = vim.uv.os_unsetenv(key)
+          else
+            restored, failure = vim.uv.os_setenv(key, value)
+          end
+          if not restored then restore_error = restore_error or ("Could not restore " .. key .. ": " .. tostring(failure)) end
+        end
+        vim.iter(keys):each(restore_env)
+        if not ok or restore_error then
+          local stopped, stop_err = pcall(child.stop)
+          local cleanup_err = remove_temp_dirs()
+          local failure = not ok and tostring(err) or restore_error
+          if not stopped then vim.lsp.log.warn("[bib test] child stop failed: " .. tostring(stop_err)) end
+          if cleanup_err then vim.lsp.log.warn("[bib test] " .. cleanup_err) end
+          if not ok and restore_error then vim.lsp.log.warn("[bib test] " .. restore_error) end
+          error(failure, 0)
+        end
+      end,
       post_case = function()
-        vim.iter(temp_dirs):each(function(dir) vim.fn.delete(dir, "rf") end)
-
-        temp_dirs = {}
+        local stopped, stop_err = pcall(child.stop)
+        local cleanup_err = remove_temp_dirs()
+        if not stopped and cleanup_err then error(tostring(stop_err) .. "\nCleanup failed: " .. cleanup_err, 0) end
+        if not stopped then error(stop_err, 0) end
+        if cleanup_err then error(cleanup_err, 0) end
       end,
       post_once = function() child.stop() end,
     },

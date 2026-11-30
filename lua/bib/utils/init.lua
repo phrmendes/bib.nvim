@@ -1,19 +1,18 @@
----@type table
 local utils = {}
 local p = require("bib.patterns")
 
 --- Prefer citekey over key for display
----@param entry table Citation entry.
+---@param entry BibEntryLike Citation entry.
 ---@return string key Preferred citation key.
 function utils.display_key(entry) return entry.citekey or entry.key end
 
 --- Format entry for picker display: author - title
----@param e table Citation entry to display.
+---@param e BibEntryLike Citation entry to display.
 ---@return string text Picker label.
 function utils.format_item(e)
   local author = e.creators and e.creators.author or e.fields.author or "?"
   local authors = vim.split(author, ", ")
-  local lastnames = vim.iter(authors):map(function(a) return a:match(p.lastname) or a end):totable()
+  local lastnames = vim.iter(authors):map(function(a) return a:match(p.lastname) or a end):totable() ---@type string[]
 
   if #lastnames > 2 then
     author = lastnames[1] .. " et al"

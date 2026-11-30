@@ -101,6 +101,12 @@
 --- Neovim does not spell-check citation keys highlighted by bib.nvim.
 --- Language servers can still report diagnostics for them.
 ---
+--- Development ~
+--- *bib-development*
+---
+--- Run `devenv test` for the checks and tests. LuaLS checks ordinary Lua
+--- files, including tests. It does not check Lua inside child-process strings.
+---
 --- Troubleshooting ~
 --- *bib-troubleshooting*
 ---

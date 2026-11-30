@@ -4,7 +4,6 @@ local collect_marks = conceal_utils.collect_marks
 local inline_code_ranges = conceal_utils.inline_code_ranges
 local namespace = vim.api.nvim_create_namespace("bib_conceal")
 
----@type table
 local conceal = {}
 
 local SKIP_TYPES = { fenced_code_block = true, code_fence_content = true, code_span = true }
@@ -50,7 +49,7 @@ function conceal.setup(bufnr)
 
       vim.api.nvim_buf_clear_namespace(bufnr, namespace, 0, -1)
       local ok, parser = pcall(vim.treesitter.get_parser, bufnr)
-      local tree
+      local tree = nil ---@type TSTree|nil
       if ok and parser then
         local trees = parser:parse()
         tree = trees and trees[1]
@@ -61,7 +60,8 @@ function conceal.setup(bufnr)
       vim.iter(ipairs(lines)):each(function(lnum, line)
         local code = inline_code_ranges(line)
 
-        vim.iter(collect_marks(line)):each(function(mark)
+        ---@param mark BibConcealMark
+        local function apply_mark(mark)
           local col = mark.col + 1
 
           if vim.iter(ipairs(code)):any(function(_, span) return col >= span.s and col <= span.e end) then return end
@@ -69,7 +69,8 @@ function conceal.setup(bufnr)
           if in_code(bufnr, lnum - 1, mark.col, tree) then return end
 
           vim.api.nvim_buf_set_extmark(bufnr, namespace, lnum - 1, mark.col, mark.opts)
-        end)
+        end
+        vim.iter(collect_marks(line)):each(apply_mark)
       end)
     end,
   })

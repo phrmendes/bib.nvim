@@ -1,8 +1,9 @@
 local patterns = require("bib.patterns")
 local ts = require("bib.ts")
-local bibtex_strings, bibtex_entries, latex_bibliography
+local bibtex_strings = nil ---@type vim.treesitter.Query|nil
+local bibtex_entries = nil ---@type vim.treesitter.Query|nil
+local latex_bibliography = nil ---@type vim.treesitter.Query|nil
 
----@type table
 local backends = {}
 
 --- Tree-sitter node type → .bib path extractor for LaTeX documents
@@ -71,8 +72,8 @@ end
 
 --- Read a file through a temporary buffer.
 ---@param path string File to read.
----@param callback fun(buf: integer): any, string|nil Function that receives the temporary buffer.
----@return any result Callback result, or nil on failure.
+---@param callback fun(buf: integer): BibScratchResult|nil, string|nil Function that receives the temporary buffer.
+---@return BibScratchResult|nil result Callback result, or nil on failure.
 ---@return string|nil error Read, callback, or cleanup error.
 ---@private
 local function with_scratch(path, callback)
@@ -82,7 +83,8 @@ local function with_scratch(path, callback)
   local ok, buf = pcall(vim.api.nvim_create_buf, false, true)
   if not ok then return nil, tostring(buf) end
 
-  local result, callback_err
+  local result = nil ---@type BibScratchResult|nil
+  local callback_err = nil ---@type string|nil
   ok, result, callback_err = pcall(function()
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
     return callback(buf)
@@ -119,7 +121,9 @@ extractors = {
     if not rootpath then return end
     if vim.fn.filereadable(rootpath) ~= 1 then return end
 
-    return with_scratch(rootpath, function(rootbuf) return backends.find_tex_bib(vim.fn.fnamemodify(rootpath, ":p:h"), rootbuf) end)
+    local result, err = with_scratch(rootpath, function(rootbuf) return backends.find_tex_bib(vim.fn.fnamemodify(rootpath, ":p:h"), rootbuf) end)
+    if type(result) == "string" then return result, err end
+    return nil, err
   end,
 }
 
@@ -129,21 +133,28 @@ extractors = {
 ---@private
 local function find_json_bib(base)
   local json_path = vim.fs.joinpath(base, ".bib.json")
-  local ok, data = pcall(function() return vim.json.decode(table.concat(vim.fn.readfile(json_path), "\n")) end)
-  if ok and data and data.bibliography then return backends.resolve_path(base, data.bibliography) end
+  local ok, data = pcall(function() return vim.json.decode(table.concat(vim.fn.readfile(json_path), "\n")) end) ---@type boolean, BibJsonValue
+  if not ok or type(data) ~= "table" then return end
+
+  local bibliography = rawget(data, "bibliography") ---@type BibJsonValue
+  if type(bibliography) == "string" then return backends.resolve_path(base, bibliography) end
 end
 
 --- Process a tree-sitter match to extract a .bib path from LaTeX
----@param match table Tree-sitter query match.
+---@param match BibTSMatch Tree-sitter query match.
 ---@param bufnr integer Buffer that contains the match.
 ---@param dir string Directory used to resolve relative paths.
 ---@return string|nil path Bibliography path, or nil if not found.
 ---@return string|nil error Extraction error, or nil on success.
 ---@private
 local function process_tex_match(match, bufnr, dir)
-  local path, err
+  local path = nil ---@type string|nil
+  local err = nil ---@type string|nil
 
-  vim.iter(pairs(match)):find(function(_, nodes)
+  ---@param _ integer
+  ---@param nodes TSNode[]
+  ---@return boolean
+  local function process(_, nodes)
     local node = nodes[1]
     local f = extractors[node:type()]
 
@@ -152,7 +163,8 @@ local function process_tex_match(match, bufnr, dir)
     end
 
     return path ~= nil or err ~= nil
-  end)
+  end
+  vim.iter(pairs(match)):find(process)
 
   return path, err
 end
@@ -220,7 +232,11 @@ function backends.collect_strings(buf, root)
     bibtex_strings = query
   end
 
-  local ok, result = pcall(ts.fold, query, root, buf, {}, function(strings, match, ids)
+  ---@param strings table<string, string>
+  ---@param match BibTSMatch
+  ---@param ids table<string, integer>
+  ---@return table<string, string>
+  local function collect(strings, match, ids)
     local name_node = match[ids.name][1]
     local value_node = match[ids.value][1]
     if not name_node or not value_node then return strings end
@@ -229,7 +245,8 @@ function backends.collect_strings(buf, root)
     local value = strip_value(vim.treesitter.get_node_text(value_node, buf))
     if name ~= "" then strings[name] = value end
     return strings
-  end)
+  end
+  local ok, result = pcall(ts.fold, query, root, buf, {}, collect)
 
   if not ok then return nil, tostring(result) end
   return result
@@ -266,7 +283,11 @@ function backends.collect_entries(buf, root, strings)
     bibtex_entries = query
   end
 
-  local ok, collected = pcall(ts.fold, query, root, buf, {}, function(result, match, ids)
+  ---@param result table<string, BibEntry>
+  ---@param match BibTSMatch
+  ---@param ids table<string, integer>
+  ---@return table<string, BibEntry>
+  local function collect(result, match, ids)
     local type_node = match[ids.type][1]
     local key_node = match[ids.key][1]
     local name_node = match[ids.name][1]
@@ -293,7 +314,8 @@ function backends.collect_entries(buf, root, strings)
     }
 
     return result
-  end)
+  end
+  local ok, collected = pcall(ts.fold, query, root, buf, {}, collect)
 
   if not ok then return nil, tostring(collected) end
   return collected
@@ -304,7 +326,7 @@ end
 ---@return table<string, BibEntry>|nil entries Entries indexed by citation key, or nil on failure.
 ---@return string|nil error Parse or cleanup error, or nil on success.
 function backends.parse(path)
-  return with_scratch(path, function(buf)
+  local result, failure = with_scratch(path, function(buf)
     local parser, err = vim.treesitter.get_parser(buf, "bibtex")
     if not parser then return nil, err or "Could not create BibTeX parser" end
 
@@ -315,6 +337,8 @@ function backends.parse(path)
     if not strings then return nil, "Could not collect BibTeX strings" end
     return backends.collect_entries(buf, root, strings)
   end)
+  if type(result) == "table" then return result, failure end
+  return nil, failure
 end
 
 --- Find .bib file path from buffer configuration
@@ -360,14 +384,18 @@ function backends.find_tex_bib(dir, bufnr)
     latex_bibliography = query
   end
 
-  local path
+  local path = nil ---@type string|nil
   ok, path, err = pcall(function()
     local matches = query:iter_matches(root, bufnr, 0, -1)
-    local found, failure
-    vim.iter(matches):find(function(_, match)
+    local found = nil ---@type string|nil
+    local failure = nil ---@type string|nil
+    ---@param _ integer
+    ---@param match BibTSMatch
+    local function find_match(_, match)
       found, failure = process_tex_match(match, bufnr, dir)
       return found ~= nil or failure ~= nil
-    end)
+    end
+    vim.iter(matches):find(find_match)
     return found, failure
   end)
 
@@ -376,14 +404,15 @@ function backends.find_tex_bib(dir, bufnr)
 end
 
 --- Loaders for search commands
----@type table
+---@type BibBackendLoaders
 backends.load = {
-  --- Load the .bib backend for the current buffer
+  --- Load the .bib backend for a buffer.
+  ---@param bufnr integer Buffer whose bibliography is loaded.
   ---@return Backend|nil backend Loaded backend, or nil if no entries are available.
   ---@return string|nil error Load error, or nil on success.
-  bib = function()
+  bib = function(bufnr)
     local bib = require("bib.backends.bib")
-    local backend, err = bib.load(vim.api.nvim_get_current_buf())
+    local backend, err = bib.load(bufnr)
     if err ~= nil then return nil, err end
     if backend and #backend:all() > 0 then return backend end
   end,
@@ -396,6 +425,20 @@ backends.load = {
     if err ~= nil then return nil, err end
 
     return zotero
+  end,
+  --- Load the bibliography for a search, with Zotero as fallback.
+  ---@param bufnr integer Originating buffer.
+  ---@param zotero_only boolean Whether to skip the bibliography.
+  ---@return Backend|nil backend Selected backend, or nil on failure.
+  ---@return string|nil error Load error, or nil on success.
+  search = function(bufnr, zotero_only)
+    if zotero_only then return backends.load.zotero() end
+
+    local backend, err = backends.load.bib(bufnr)
+    if backend then return backend end
+    local fallback, fallback_err = backends.load.zotero()
+    if fallback then return fallback end
+    return nil, err or fallback_err
   end,
 }
 

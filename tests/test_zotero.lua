@@ -26,6 +26,7 @@ T["zotero_backend"]["reloads changed WAL data when file timestamps match"] = fun
   local db_path = u.setup_zotero_db(child, dir)
   local md = vim.fs.joinpath(dir, "paper.md")
   u.write_file(child, md, "# Zotero\n\nSee @ABC123#smith2020.")
+  ---@type {first: string, second: string}
   local result = child.lua(string.format(
     [[
       require("bib").setup({ zotero = { database = %q } })
@@ -73,6 +74,7 @@ T["zotero_backend"]["keeps citation data when the database is locked"] = functio
   local db_path = u.setup_zotero_db(child, dir)
   local md = vim.fs.joinpath(dir, "paper.md")
   u.write_file(child, md, "# Zotero\n\nSee @ABC123#smith2020.")
+  ---@type {hover: string, messages: string[]}
   local result = child.lua(string.format(
     [[
       require("bib").setup({ zotero = { database = %q } })
@@ -110,7 +112,7 @@ end
 
 T["zotero_backend"]["removes its snapshot directory on exit"] = function()
   open_zotero_citation()
-  local path = child.lua_get("require('bib.backends.zotero').db_path()")
+  local path = child.lua_get("require('bib.backends.zotero').db_path()") ---@type string
   local dir = vim.fs.dirname(path)
   eq(vim.uv.fs_stat(path) ~= nil, true)
 
@@ -170,6 +172,7 @@ T["zotero_backend"]["excludes a deleted parent from the picker"] = function()
   local db_path = u.setup_zotero_db(child, dir)
   local md = vim.fs.joinpath(dir, "paper.md")
   u.write_file(child, md, "# Zotero")
+  ---@type {selected: boolean, missing: boolean}
   local result = child.lua(string.format(
     [[
       local db = require("sqlite").new(%q)
@@ -255,13 +258,15 @@ T["zotero_backend"]["uses the declared bibliography when Zotero is available"] =
   eq(hover.result.contents.value, "# Bib Title")
 end
 
-T["zotero_failures"] = test.new_set()
+local failure_cases = test.new_set() ---@type table<string, fun()>
+T["zotero_failures"] = failure_cases
 
 T["zotero_failures"]["snapshot setup failure leaves no temporary directories"] = function()
   local dir = u.temp_dir()
   local db_path = u.setup_zotero_db(child, dir)
   local md = vim.fs.joinpath(dir, "paper.md")
   u.write_file(child, md, "# Zotero")
+  ---@type {count: integer, cleaned: boolean, warnings: string[]}
   local result = child.lua(string.format(
     [[
       require("bib").setup({ zotero = { database = %q } })
@@ -295,6 +300,7 @@ end
 
 T["zotero_failures"]["logs cleanup failures without replacing the primary error"] = function()
   local fixture = open_zotero_citation()
+  ---@type {messages: string[], warnings: string[]}
   local result = child.lua([[
     local unlink, rename = vim.uv.fs_unlink, vim.uv.fs_rename
     local count, temporary = 0, nil
@@ -326,6 +332,7 @@ end
 
 T["zotero_failures"]["temporary cleanup failure preserves visible citation data"] = function()
   local fixture = open_zotero_citation()
+  ---@type string[]
   local messages = child.lua([[
     local unlink = vim.uv.fs_unlink
     vim.uv.fs_unlink = function(path, ...)
@@ -347,6 +354,7 @@ end
 
 T["zotero_failures"]["database stat errors preserve visible citation data"] = function()
   local fixture = open_zotero_citation()
+  ---@type string[]
   local messages = child.lua(string.format(
     [[
       local stat = vim.uv.fs_stat
@@ -371,6 +379,7 @@ end
 
 T["zotero_failures"]["query failure closes the snapshot and preserves citation data"] = function()
   local fixture = open_zotero_citation()
+  ---@type {closed: boolean, messages: string[]}
   local result = child.lua(string.format(
     [[
       local sqlite = require("sqlite")
@@ -411,13 +420,14 @@ T["zotero_failures"]["query failure closes the snapshot and preserves citation d
 end
 
 vim.iter({ "missing", "empty", "malformed" }):each(function(kind)
-  T["zotero_failures"][kind .. " database reports no entries through the command"] = function()
+  failure_cases[kind .. " database reports no entries through the command"] = function()
     local dir = u.temp_dir()
     local db = vim.fs.joinpath(dir, "zotero.sqlite")
     if kind == "empty" then db = u.setup_zotero_db_empty(child, dir) end
     if kind == "malformed" then db = u.setup_zotero_db_malformed(child, dir) end
     local md = vim.fs.joinpath(dir, "paper.md")
     u.write_file(child, md, "# Zotero")
+    ---@type {selected: boolean, missing: boolean, warnings: string[]}
     local result = child.lua(string.format(
       [[
         local selected, messages, warnings = false, {}, {}
@@ -446,8 +456,9 @@ vim
     { name = "invalid item data", failure = "item", error = "table index is nil" },
   })
   :each(function(case)
-    T["zotero_failures"][case.name .. " preserves visible citation data"] = function()
+    failure_cases[case.name .. " preserves visible citation data"] = function()
       local fixture = open_zotero_citation()
+      ---@type {messages: string[], temporary: boolean}
       local result = child.lua(string.format(
         [[
           local writer = require("sqlite").new(%q)
@@ -484,8 +495,9 @@ vim
   end)
 
 vim.iter({ { name = "source", index = 1 }, { name = "destination", index = 2 }, { name = "query snapshot", index = 3 } }):each(function(case)
-  T["zotero_failures"][case.name .. " close failure preserves citation data"] = function()
+  failure_cases[case.name .. " close failure preserves citation data"] = function()
     local fixture = open_zotero_citation()
+    ---@type {messages: string[], source: boolean, destination: boolean}
     local result = child.lua(string.format(
       [[
         local sqlite = require("sqlite")
@@ -530,6 +542,7 @@ end)
 
 T["zotero_failures"]["backup finish error preserves visible citation data"] = function()
   local fixture = open_zotero_citation()
+  ---@type string[]
   local messages = child.lua([[
     local defs = require("sqlite.defs")
     local finish = defs.backup_finish
@@ -552,6 +565,7 @@ end
 
 T["zotero_failures"]["both database close failures preserve the primary error"] = function()
   local fixture = open_zotero_citation()
+  ---@type {closed: integer, messages: string[], warnings: string[]}
   local result = child.lua([[
     local sqlite = require("sqlite")
     local original, closed = package.loaded.sqlite, 0

@@ -1,4 +1,3 @@
----@type table
 local notes = {}
 
 --- Extract text from HTML using pandoc.

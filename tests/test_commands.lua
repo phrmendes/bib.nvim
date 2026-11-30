@@ -10,6 +10,7 @@ local both = entry .. "\n" .. "@book{jones2021,\n  author = {Jane Jones},\n  tit
 T["setup"] = test.new_set()
 
 T["setup"]["returns command setup errors without throwing"] = function()
+  ---@type {ok: boolean, err: string|userdata}
   local result = child.lua([[
     local create = vim.api.nvim_create_user_command
     vim.api.nvim_create_user_command = function() error("command setup failed") end
@@ -19,8 +20,9 @@ T["setup"]["returns command setup errors without throwing"] = function()
   ]])
 
   eq(result.ok, true)
-  eq(type(result.err), "string")
-  eq(result.err:find("command setup failed", 1, true) ~= nil, true)
+  local err = result.err
+  assert(type(err) == "string")
+  eq(err:find("command setup failed", 1, true) ~= nil, true)
 end
 
 T["setup"]["reports a missing bibliography query through the command"] = function()
@@ -28,6 +30,7 @@ T["setup"]["reports a missing bibliography query through the command"] = functio
   local md = vim.fs.joinpath(dir, "paper.md")
   u.write_file(child, vim.fs.joinpath(dir, "refs.bib"), entry)
   u.write_file(child, md, "---\nbibliography: refs.bib\n---\n")
+  ---@type {messages: string[], warnings: string[]}
   local result = child.lua(string.format(
     [[
       local lookup = vim.api.nvim_get_runtime_file
@@ -60,6 +63,7 @@ T["setup"]["reports runtime query lookup errors through the command"] = function
   local md = vim.fs.joinpath(dir, "paper.md")
   u.write_file(child, vim.fs.joinpath(dir, "refs.bib"), entry)
   u.write_file(child, md, "---\nbibliography: refs.bib\n---\n")
+  ---@type {messages: string[], warnings: string[]}
   local result = child.lua(string.format(
     [[
       local lookup = vim.api.nvim_get_runtime_file
@@ -109,6 +113,7 @@ end
 
 T["search"]["unknown subcommands report an error"] = function()
   local dir = u.temp_dir()
+  ---@type string
   local message = child.lua(string.format(
     [[
       require("bib").setup({ zotero = { database = %q } })
@@ -139,6 +144,7 @@ T["search"]["shows bib entries in picker"] = function()
   child.lua("vim.cmd('Bib')")
   child.lua("vim.wait(1000, function() return _G._sel_items ~= nil end)")
 
+  ---@type {display: string, key: string|nil, zotkey: string|nil}[]
   local items = child.lua_get("_G._sel_items")
 
   eq(#items, 2)
@@ -168,6 +174,7 @@ T["search"]["shows zotero entries in picker"] = function()
   child.lua("vim.cmd('Bib search zotero')")
   child.lua("vim.wait(1000, function() return _G._sel_items ~= nil end)")
 
+  ---@type {display: string, key: string|nil, zotkey: string|nil}[]
   local items = child.lua_get("_G._sel_items")
 
   eq(#items, 1)
@@ -193,6 +200,7 @@ T["search"]["format is author - title (year)"] = function()
   child.lua("vim.cmd('Bib')")
   child.lua("vim.wait(1000, function() return _G._sel_items ~= nil end)")
 
+  ---@type {display: string, key: string|nil, zotkey: string|nil}[]
   local items = child.lua_get("_G._sel_items")
   local author_year, title = items[1].display:match("^(.+) %- (.+)$")
 
@@ -205,6 +213,7 @@ T["search"]["formats multiple authors in the picker"] = function()
   local md = vim.fs.joinpath(dir, "paper.md")
   u.write_file(child, vim.fs.joinpath(dir, "refs.bib"), "@article{key, author = {Alice Smith, Bob Jones, Carol Brown}, title = {Paper}}")
   u.write_file(child, md, "---\nbibliography: refs.bib\n---\n")
+  ---@type {display: string, key: string|nil, zotkey: string|nil}[]
   local items = child.lua(string.format(
     [[
       require("bib").setup({ zotero = { database = %q } })
@@ -228,6 +237,7 @@ T["search"]["cancelling the picker leaves the document open"] = function()
   local md = vim.fs.joinpath(dir, "paper.md")
   u.write_file(child, vim.fs.joinpath(dir, "refs.bib"), entry)
   u.write_file(child, md, "---\nbibliography: refs.bib\n---\n")
+  ---@type string
   local result = child.lua(string.format(
     [[
       require("bib").setup({ zotero = { database = %q } })
@@ -268,7 +278,7 @@ T["search"]["selection opens zotero URI"] = function()
   child.lua("vim.cmd('Bib search zotero')")
   child.lua("vim.wait(1000, function() return _G._opened ~= nil end)")
 
-  local uri = child.lua_get("_G._opened")
+  local uri = child.lua_get("_G._opened") ---@type string
 
   eq(uri, "zotero://select/library/items/ABC123")
 end
@@ -320,11 +330,94 @@ T["search"]["overlapping pickers retain their bibliography"] = function()
   eq(child.api.nvim_buf_get_name(0), vim.fs.joinpath(first, "refs.bib"))
 end
 
+T["search"]["scheduled search and selection use the original window"] = function()
+  local first, second = u.temp_dir(), u.temp_dir()
+  vim.iter({ first, second }):each(function(dir)
+    u.write_file(child, vim.fs.joinpath(dir, "refs.bib"), entry)
+    u.write_file(child, vim.fs.joinpath(dir, "paper.md"), "---\nbibliography: refs.bib\n---\n")
+  end)
+  ---@type {original: string, other: string}
+  local result = child.lua(
+    [[
+    local first, second = ...
+    require("bib").setup({ zotero = { database = vim.fs.joinpath(first, "missing.sqlite") } })
+    vim.cmd.edit(vim.fs.joinpath(first, "paper.md"))
+    local original = vim.api.nvim_get_current_win()
+    local selection
+    vim.ui.select = function(items, _, choose) selection = function() choose(items[1]) end end
+    vim.cmd("Bib")
+    vim.cmd("vnew")
+    vim.cmd.edit(vim.fs.joinpath(second, "paper.md"))
+    local other = vim.api.nvim_get_current_win()
+    assert(vim.wait(3000, function() return selection ~= nil end))
+    selection()
+    return { original = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(original)), other = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(other)) }
+  ]],
+    { first, second }
+  )
+
+  eq(result, { original = vim.fs.joinpath(first, "refs.bib"), other = vim.fs.joinpath(second, "paper.md") })
+end
+
+T["search"]["scheduled search retains the original buffer after editing another document"] = function()
+  local first, second = u.temp_dir(), u.temp_dir()
+  vim.iter({ first, second }):each(function(dir)
+    u.write_file(child, vim.fs.joinpath(dir, "refs.bib"), entry)
+    u.write_file(child, vim.fs.joinpath(dir, "paper.md"), "---\nbibliography: refs.bib\n---\n")
+  end)
+  ---@type string
+  local selected = child.lua(
+    [[
+    local first, second = ...
+    require("bib").setup({ zotero = { database = vim.fs.joinpath(first, "missing.sqlite") } })
+    vim.cmd.edit(vim.fs.joinpath(first, "paper.md"))
+    local selection
+    vim.ui.select = function(items, _, choose) selection = function() choose(items[1]) end end
+    vim.cmd("Bib")
+    vim.cmd.edit(vim.fs.joinpath(second, "paper.md"))
+    assert(vim.wait(3000, function() return selection ~= nil end))
+    selection()
+    return vim.api.nvim_buf_get_name(0)
+  ]],
+    { first, second }
+  )
+
+  eq(selected, vim.fs.joinpath(first, "refs.bib"))
+end
+
+T["search"]["ignores a delayed selection after the original window closes"] = function()
+  local dir = u.temp_dir()
+  u.write_file(child, vim.fs.joinpath(dir, "refs.bib"), entry)
+  u.write_file(child, vim.fs.joinpath(dir, "paper.md"), "---\nbibliography: refs.bib\n---\n")
+  ---@type {ok: boolean, other: string}
+  local result = child.lua(
+    [[
+    local dir = ...
+    require("bib").setup({ zotero = { database = vim.fs.joinpath(dir, "missing.sqlite") } })
+    vim.cmd.edit(vim.fs.joinpath(dir, "paper.md"))
+    local original = vim.api.nvim_get_current_win()
+    local selection
+    vim.ui.select = function(items, _, choose) selection = function() choose(items[1]) end end
+    vim.cmd("Bib")
+    assert(vim.wait(3000, function() return selection ~= nil end))
+    vim.cmd("vnew")
+    local other = vim.api.nvim_get_current_win()
+    vim.api.nvim_win_close(original, true)
+    local ok = pcall(selection)
+    return { ok = ok, other = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(other)) }
+  ]],
+    { dir }
+  )
+
+  eq(result, { ok = true, other = "" })
+end
+
 T["search"]["zotero-only search does not fall back to a bib file"] = function()
   local dir = u.temp_dir()
   local md = vim.fs.joinpath(dir, "paper.md")
   u.write_file(child, vim.fs.joinpath(dir, "refs.bib"), entry)
   u.write_file(child, md, "---\nbibliography: refs.bib\n---\n")
+  ---@type {selected: boolean, message: string}
   local result = child.lua(string.format(
     [[
       vim.cmd.edit(%q)
@@ -348,6 +441,7 @@ T["search"]["unscoped search falls back to Zotero"] = function()
   local db = u.setup_zotero_db(child, dir)
   local md = vim.fs.joinpath(dir, "paper.md")
   u.write_file(child, md, "# No bibliography")
+  ---@type {display: string, key: string|nil, zotkey: string|nil}[]
   local items = child.lua(string.format(
     [[
       vim.cmd.edit(%q)
@@ -371,6 +465,7 @@ T["search"]["reports returned and thrown Zotero open errors"] = function()
   local db = u.setup_zotero_db(child, dir)
   local md = vim.fs.joinpath(dir, "paper.md")
   u.write_file(child, md, "# Zotero")
+  ---@type string[]
   local result = child.lua(string.format(
     [[
       vim.cmd.edit(%q)

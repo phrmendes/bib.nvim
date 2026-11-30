@@ -1,6 +1,5 @@
 local p = require("bib.patterns")
 
----@type table
 local conceal = {}
 
 --- Byte ranges of inline code spans on a line. Backtick runs must match, so
@@ -29,11 +28,15 @@ end
 
 --- Collect extmark specs from a line for @ITEMID#citekey (Zotero) and @citekey (bib) patterns
 ---@param line string Text line to inspect.
----@return table[] marks Array of {col: integer, opts: table} specs
+---@return BibConcealMark[] marks Extmark specifications.
 function conceal.collect_marks(line)
   local boundary = "[%s%(%[{,;:'\"`<>]"
 
-  return vim.iter(line:gmatch(p.conceal_scan)):fold({}, function(marks, pos, key)
+  ---@param marks BibConcealMark[]
+  ---@param pos integer
+  ---@param key string
+  ---@return BibConcealMark[]
+  local function collect(marks, pos, key)
     local before = pos > 1 and line:sub(pos - 1, pos - 1) or " "
     if not before:match(boundary) then return marks end
 
@@ -51,7 +54,8 @@ function conceal.collect_marks(line)
     end
 
     return marks
-  end)
+  end
+  return vim.iter(line:gmatch(p.conceal_scan)):fold({}, collect)
 end
 
 return conceal
