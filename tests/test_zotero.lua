@@ -48,7 +48,7 @@ T["zotero_backend"]["reloads changed WAL data when file timestamps match"] = fun
         end)
         vim.cmd.write()
         local response = assert(client:request_sync("textDocument/hover", {
-          textDocument = { uri = vim.uri_from_bufnr(bufnr) },
+          textDocument = { uri = vim.uri.from_buf(bufnr) },
           position = { line = 2, character = 13 },
         }, 3000, bufnr))
         assert(not response.err, response.err and response.err.message)
@@ -94,7 +94,7 @@ T["zotero_backend"]["keeps citation data when the database is locked"] = functio
       writer:eval("ROLLBACK")
       writer:close()
       local response = assert(client:request_sync("textDocument/hover", {
-        textDocument = { uri = vim.uri_from_bufnr(bufnr) },
+        textDocument = { uri = vim.uri.from_buf(bufnr) },
         position = { line = 2, character = 13 },
       }, 3000, bufnr))
       assert(not response.err, response.err and response.err.message)
@@ -295,7 +295,7 @@ T["zotero_failures"]["snapshot setup failure leaves no temporary directories"] =
 
   eq(result.count > 0, true)
   eq(result.cleaned, true)
-  eq(vim.iter(result.warnings):any(function(message) return message:find("autocmd failure", 1, true) ~= nil end), true)
+  eq(table.concat(result.warnings, "\n"):find("autocmd failure", 1, true) ~= nil, true)
 end
 
 T["zotero_failures"]["logs cleanup failures without replacing the primary error"] = function()
@@ -446,7 +446,7 @@ vim.iter({ "missing", "empty", "malformed" }):each(function(kind)
 
     eq(result.selected, false)
     eq(result.missing, true)
-    eq(vim.iter(result.warnings):any(function(message) return message:find("[bib] search backend failed:", 1, true) ~= nil end), true)
+    eq(table.concat(result.warnings, "\n"):find("[bib] search backend failed:", 1, true) ~= nil, true)
   end
 end)
 
@@ -455,12 +455,14 @@ vim
     { name = "snapshot rename failure", failure = "rename", error = "injected rename failure" },
     { name = "invalid item data", failure = "item", error = "table index is nil" },
   })
-  :each(function(case)
-    failure_cases[case.name .. " preserves visible citation data"] = function()
-      local fixture = open_zotero_citation()
-      ---@type {messages: string[], temporary: boolean}
-      local result = child.lua(string.format(
-        [[
+  :each(
+    ---@param case {name: string, failure: string, error: string}
+    function(case)
+      failure_cases[case.name .. " preserves visible citation data"] = function()
+        local fixture = open_zotero_citation()
+        ---@type {messages: string[], temporary: boolean}
+        local result = child.lua(string.format(
+          [[
           local writer = require("sqlite").new(%q)
           writer:open()
           writer:eval("UPDATE itemDataValues SET value = 'Changed' WHERE valueID = 1")
@@ -481,25 +483,28 @@ vim
           vim.uv.fs_rename, vim.uv.fs_unlink = rename, unlink
           return { messages = messages, temporary = temporary and vim.uv.fs_stat(temporary) ~= nil }
         ]],
-        fixture.db,
-        case.failure,
-        case.failure
-      ))
-      local hover = u.lsp_request(child, "textDocument/hover", fixture.position)
+          fixture.db,
+          case.failure,
+          case.failure
+        ))
+        local hover = u.lsp_request(child, "textDocument/hover", fixture.position)
 
-      eq(hover.result.contents.value:find("Test Title", 1, true) ~= nil, true)
-      eq(#result.messages, 1)
-      eq(result.messages[1]:find(case.error, 1, true) ~= nil, true)
-      eq(result.temporary, false)
+        eq(hover.result.contents.value:find("Test Title", 1, true) ~= nil, true)
+        eq(#result.messages, 1)
+        eq(result.messages[1]:find(case.error, 1, true) ~= nil, true)
+        eq(result.temporary, false)
+      end
     end
-  end)
+  )
 
-vim.iter({ { name = "source", index = 1 }, { name = "destination", index = 2 }, { name = "query snapshot", index = 3 } }):each(function(case)
-  failure_cases[case.name .. " close failure preserves citation data"] = function()
-    local fixture = open_zotero_citation()
-    ---@type {messages: string[], source: boolean, destination: boolean}
-    local result = child.lua(string.format(
-      [[
+vim.iter({ { name = "source", index = 1 }, { name = "destination", index = 2 }, { name = "query snapshot", index = 3 } }):each(
+  ---@param case {name: string, index: integer}
+  function(case)
+    failure_cases[case.name .. " close failure preserves citation data"] = function()
+      local fixture = open_zotero_citation()
+      ---@type {messages: string[], source: boolean, destination: boolean}
+      local result = child.lua(string.format(
+        [[
         local sqlite = require("sqlite")
         local writer = sqlite.new(%q)
         writer:open()
@@ -527,18 +532,19 @@ vim.iter({ { name = "source", index = 1 }, { name = "destination", index = 2 }, 
         package.loaded.sqlite = original
         return { messages = messages, source = closed[1] or false, destination = closed[2] or false }
       ]],
-      fixture.db,
-      case.index
-    ))
-    local hover = u.lsp_request(child, "textDocument/hover", fixture.position)
+        fixture.db,
+        case.index
+      ))
+      local hover = u.lsp_request(child, "textDocument/hover", fixture.position)
 
-    eq(result.source, true)
-    eq(result.destination, true)
-    eq(#result.messages, 1)
-    eq(result.messages[1]:find("injected close failure", 1, true) ~= nil, true)
-    eq(hover.result.contents.value:find("Test Title", 1, true) ~= nil, true)
+      eq(result.source, true)
+      eq(result.destination, true)
+      eq(#result.messages, 1)
+      eq(result.messages[1]:find("injected close failure", 1, true) ~= nil, true)
+      eq(hover.result.contents.value:find("Test Title", 1, true) ~= nil, true)
+    end
   end
-end)
+)
 
 T["zotero_failures"]["backup finish error preserves visible citation data"] = function()
   local fixture = open_zotero_citation()

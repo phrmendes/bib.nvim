@@ -12,7 +12,10 @@ function utils.display_key(entry) return entry.citekey or entry.key end
 function utils.format_item(e)
   local author = e.creators and e.creators.author or e.fields.author or "?"
   local authors = vim.split(author, ", ")
-  local lastnames = vim.iter(authors):map(function(a) return a:match(p.lastname) or a end):totable() ---@type string[]
+  ---@param name string
+  ---@return string
+  local function lastname(name) return name:match(p.lastname) or name end
+  local lastnames = vim.iter(authors):map(lastname):totable() ---@type string[]
 
   if #lastnames > 2 then
     author = lastnames[1] .. " et al"

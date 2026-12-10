@@ -42,14 +42,15 @@ end
 ---@return string|nil text Argument text, or nil if absent.
 ---@private
 local function extract_curly_arg(node, bufnr)
-  return vim
-    .iter(node:iter_children())
-    :map(function(child)
-      if child:type():find("curly_group") or child:type() == "path" then return vim.treesitter.get_node_text(child, bufnr):sub(2, -2) end
+  ---@param child TSNode
+  ---@return string|nil
+  local function extract(child)
+    if child:type():find("curly_group") or child:type() == "path" then return vim.treesitter.get_node_text(child, bufnr):sub(2, -2) end
 
-      return extract_curly_arg(child, bufnr)
-    end)
-    :next()
+    return extract_curly_arg(child, bufnr)
+  end
+  local result = vim.iter(node:iter_children()):map(extract):next()
+  return result
 end
 
 --- Read a file, or return empty lines when it is missing.

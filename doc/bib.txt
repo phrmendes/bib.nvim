@@ -26,7 +26,7 @@ Both options are optional:
 Requirements ~
 *bib-requirements*
 
-Neovim 0.12 or newer is required. Install the Tree-sitter parsers for the
+Neovim 0.13 or newer is required. Install the Tree-sitter parsers for the
 features you use:
 - `markdown` and `markdown_inline` for Markdown citations.
 - `yaml` for a bibliography in Markdown frontmatter.

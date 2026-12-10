@@ -15,7 +15,8 @@ end
 ---@return string|nil error
 local function remove_temp_dirs()
   local failure = nil ---@type string|nil
-  vim.iter(temp_dirs):each(function(dir)
+  ---@param dir string
+  local function remove(dir)
     local stat, stat_err, code = vim.uv.fs_stat(dir)
     if not stat then
       if code ~= "ENOENT" then failure = failure or ("Could not inspect " .. dir .. ": " .. tostring(stat_err)) end
@@ -23,7 +24,8 @@ local function remove_temp_dirs()
     end
     local ok, result = pcall(vim.fn.delete, dir, "rf")
     if not ok or result ~= 0 then failure = failure or ("Could not remove " .. dir .. ": " .. tostring(result)) end
-  end)
+  end
+  vim.iter(temp_dirs):each(remove)
   temp_dirs = {}
   return failure
 end
@@ -39,6 +41,7 @@ utils.new_child_set = function()
       pre_case = function()
         local root = utils.temp_dir()
         local keys = { "HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_DATA_DIRS", "XDG_CONFIG_DIRS" } ---@type string[]
+        ---@type string[]
         local values = {
           root,
           vim.fs.joinpath(root, "data"),
@@ -47,8 +50,8 @@ utils.new_child_set = function()
           vim.fs.joinpath(root, "cache"),
           vim.fs.joinpath(root, "system-data"),
           vim.fs.joinpath(root, "system-config"),
-        } ---@type string[]
-        local previous = vim.uv.os_environ()
+        }
+        local previous = assert(vim.uv.os_environ())
         ---@param i integer
         ---@param key string
         local function set_env(i, key) assert(vim.uv.os_setenv(key, values[i])) end
@@ -99,7 +102,10 @@ end
 ---@param path string
 ---@param content string
 utils.write_file = function(child, path, content)
-  local lines = vim.iter(vim.split(content, "\n")):map(function(line) return string.format("%q", line) end):totable()
+  ---@param line string
+  ---@return string
+  local function quote(line) return string.format("%q", line) end
+  local lines = vim.iter(vim.split(content, "\n")):map(quote):totable()
   child.lua(string.format("vim.fn.writefile({ %s }, %q)", table.concat(lines, ", "), path))
 end
 
@@ -212,7 +218,7 @@ function utils.lsp_request(child, method, position)
         end),
         "bibliography LSP client did not attach"
       )
-      local params = { textDocument = { uri = vim.uri_from_bufnr(bufnr) }, position = position }
+      local params = { textDocument = { uri = vim.uri.from_buf(bufnr) }, position = position }
       if method == "textDocument/codeAction" then
         params.position = nil
         params.range = { start = position, ["end"] = position }

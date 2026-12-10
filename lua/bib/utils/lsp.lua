@@ -104,7 +104,7 @@ end
 ---@return integer lnum Zero-indexed line.
 ---@return integer char Zero-indexed byte column.
 ---@return integer bufnr Buffer handle.
-function lsp.position(params) return params.position.line, params.position.character, vim.uri_to_bufnr(params.textDocument.uri) end
+function lsp.position(params) return params.position.line, params.position.character, vim.uri.to_buf(params.textDocument.uri) end
 
 --- Extract citation key at the LSP request position
 ---@param params table LSP document position parameters.

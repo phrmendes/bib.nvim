@@ -29,15 +29,17 @@ vim
     { name = "attaches lsp client when bib found", content = entry, expected = true },
     { name = "stops client when no backend available", content = nil, expected = false },
   })
-  :each(function(c)
-    start_cases[c.name] = function()
-      local dir = u.temp_dir()
-      local md = vim.fs.joinpath(dir, "paper.md")
-      if c.content then u.write_file(child, vim.fs.joinpath(dir, "refs.bib"), c.content) end
-      u.write_file(child, md, c.content and "---\nbibliography: refs.bib\n---\nSee @smith2020." or "# No bib")
-      ---@type boolean
-      local has = child.lua(string.format(
-        [[
+  :each(
+    ---@param c {name: string, content: string|nil, expected: boolean}
+    function(c)
+      start_cases[c.name] = function()
+        local dir = u.temp_dir()
+        local md = vim.fs.joinpath(dir, "paper.md")
+        if c.content then u.write_file(child, vim.fs.joinpath(dir, "refs.bib"), c.content) end
+        u.write_file(child, md, c.content and "---\nbibliography: refs.bib\n---\nSee @smith2020." or "# No bib")
+        ---@type boolean
+        local has = child.lua(string.format(
+          [[
           vim.cmd.edit(%q)
           local attached = false
           vim.api.nvim_create_autocmd("LspAttach", {
@@ -52,14 +54,15 @@ vim
           assert(vim.wait(3000, function() return (#vim.lsp.get_clients({ bufnr = 0, name = "bib_ls" }) > 0) == expected end))
           return #vim.lsp.get_clients({ bufnr = 0, name = "bib_ls" }) > 0
         ]],
-        md,
-        vim.fs.joinpath(dir, "missing.sqlite"),
-        tostring(c.expected)
-      ))
+          md,
+          vim.fs.joinpath(dir, "missing.sqlite"),
+          tostring(c.expected)
+        ))
 
-      eq(has, c.expected)
+        eq(has, c.expected)
+      end
     end
-  end)
+  )
 
 local handler_cases = test.new_set() ---@type table<string, fun()>
 T["lsp_handlers"] = handler_cases
@@ -107,12 +110,15 @@ T["lsp_handlers"]["completion offers every bibliography entry after a bare citat
   local bare = u.lsp_request(child, "textDocument/completion", { line = 4, character = #"Veja @" })
   eq(bare.err, vim.NIL)
   eq(#bare.result.items, 8)
-  vim.iter(bare.result.items):each(function(item)
-    eq(item.textEdit.range, {
-      start = { line = 4, character = #"Veja @" },
-      ["end"] = { line = 4, character = #"Veja @" },
-    })
-  end)
+  vim.iter(bare.result.items):each(
+    ---@param item {textEdit: {range: lsp.Range}}
+    function(item)
+      eq(item.textEdit.range, {
+        start = { line = 4, character = #"Veja @" },
+        ["end"] = { line = 4, character = #"Veja @" },
+      })
+    end
+  )
 
   child.lua([[vim.api.nvim_buf_set_lines(0, 4, 5, false, { "Veja @glaus" })]])
   local partial = u.lsp_request(child, "textDocument/completion", { line = 4, character = #"Veja @glaus" })
@@ -230,7 +236,7 @@ T["lsp_handlers"]["definition returns bib file location"] = function()
   local r = u.lsp_request(child, "textDocument/definition", { line = 4, character = 12 })
 
   eq(r.err, vim.NIL)
-  eq(r.result.uri, vim.uri_from_fname(vim.fs.joinpath(dir, "refs.bib")))
+  eq(r.result.uri, vim.uri.from_fname(vim.fs.joinpath(dir, "refs.bib")))
   eq(r.result.range.start.line, 0)
   eq(r.result.range.start.character, 0)
 end
@@ -247,7 +253,7 @@ T["lsp_handlers"]["completes and locates citation keys with hyphens"] = function
   local completion = u.lsp_request(child, "textDocument/completion", position)
   local definition = u.lsp_request(child, "textDocument/definition", position)
   eq(completion.result.items[1].textEdit.newText, "smith-jones-2020")
-  eq(definition.result.uri, vim.uri_from_fname(refs))
+  eq(definition.result.uri, vim.uri.from_fname(refs))
 end
 
 T["lsp_handlers"]["hover returns formatted content"] = function()
@@ -342,12 +348,12 @@ T["lsp_handlers"]["resolves completion from its source buffer"] = function()
       end
       local a, client_a = open(%q)
       local first = request(client_a, a, "textDocument/completion", {
-        textDocument = { uri = vim.uri_from_bufnr(a) },
+        textDocument = { uri = vim.uri.from_buf(a) },
         position = { line = 4, character = 6 },
       })
       local b, client_b = open(%q)
       local second = request(client_b, b, "textDocument/completion", {
-        textDocument = { uri = vim.uri_from_bufnr(b) },
+        textDocument = { uri = vim.uri.from_buf(b) },
         position = { line = 4, character = 6 },
       })
       local resolved = request(client_b, b, "completionItem/resolve", first.items[1])
@@ -371,17 +377,19 @@ vim
     { name = "close failure", failure = "close", response = "injected close failure" },
     { name = "query and close failures", failure = "query_close", notification = "injected query failure", warning = "injected close failure" },
   })
-  :each(function(case)
-    handler_cases["code action reports " .. case.name .. " and recovers"] = function()
-      local dir = u.temp_dir()
-      local db = u.setup_zotero_db(child, dir)
-      local md = vim.fs.joinpath(dir, "paper.md")
-      u.write_file(child, md, "# Zotero\n\nSee @ABC123#smith2020.")
-      child.lua(string.format("require('bib').setup({ zotero = { database = %q } }); vim.cmd.edit(%q)", db, md))
-      local position = { line = 2, character = 13 }
-      eq(u.lsp_request(child, "textDocument/hover", position).err, vim.NIL)
-      child.lua(string.format(
-        [[
+  :each(
+    ---@param case {name: string, failure: string, notification?: string, warning?: string, response?: string}
+    function(case)
+      handler_cases["code action reports " .. case.name .. " and recovers"] = function()
+        local dir = u.temp_dir()
+        local db = u.setup_zotero_db(child, dir)
+        local md = vim.fs.joinpath(dir, "paper.md")
+        u.write_file(child, md, "# Zotero\n\nSee @ABC123#smith2020.")
+        child.lua(string.format("require('bib').setup({ zotero = { database = %q } }); vim.cmd.edit(%q)", db, md))
+        local position = { line = 2, character = 13 }
+        eq(u.lsp_request(child, "textDocument/hover", position).err, vim.NIL)
+        child.lua(string.format(
+          [[
           local failure = %q
           local sqlite = require("sqlite")
           local original = package.loaded.sqlite
@@ -406,33 +414,35 @@ vim
           vim.notify = function(message) table.insert(_G.messages, message) end
           vim.lsp.log.warn = function(message) table.insert(_G.warnings, message) end
         ]],
-        case.failure
-      ))
-      local response = u.lsp_request(child, "textDocument/codeAction", position)
-      ---@type {messages: string[], warnings: string[]}
-      local recorded = child.lua([[_G.restore_sqlite(); return { messages = _G.messages, warnings = _G.warnings }]])
+          case.failure
+        ))
+        local response = u.lsp_request(child, "textDocument/codeAction", position)
+        ---@type {messages: string[], warnings: string[]}
+        local recorded = child.lua([[_G.restore_sqlite(); return { messages = _G.messages, warnings = _G.warnings }]])
 
-      eq(response.calls, 1)
-      if case.response then
-        eq(response.err.code, vim.lsp.protocol.ErrorCodes.InternalError)
-        eq(response.err.message:find(case.response, 1, true) ~= nil, true)
-      else
-        eq(response.err, vim.NIL)
-        eq(response.result, {})
-        eq(#recorded.messages, 1)
-        eq(recorded.messages[1]:find(case.notification, 1, true) ~= nil, true)
+        eq(response.calls, 1)
+        if case.response then
+          eq(response.err.code, vim.lsp.protocol.ErrorCodes.InternalError)
+          eq(response.err.message:find(case.response, 1, true) ~= nil, true)
+        else
+          eq(response.err, vim.NIL)
+          eq(response.result, {})
+          eq(#recorded.messages, 1)
+          assert(case.notification)
+          eq(recorded.messages[1]:find(case.notification, 1, true) ~= nil, true)
+        end
+        if case.warning then
+          eq(#recorded.warnings, 1)
+          eq(recorded.warnings[1]:find(case.warning, 1, true) ~= nil, true)
+        else
+          eq(recorded.warnings, {})
+        end
+        local recovered = u.lsp_request(child, "textDocument/codeAction", position)
+        eq(recovered.err, vim.NIL)
+        eq(#recovered.result, 2)
       end
-      if case.warning then
-        eq(#recorded.warnings, 1)
-        eq(recorded.warnings[1]:find(case.warning, 1, true) ~= nil, true)
-      else
-        eq(recorded.warnings, {})
-      end
-      local recovered = u.lsp_request(child, "textDocument/codeAction", position)
-      eq(recovered.err, vim.NIL)
-      eq(#recovered.result, 2)
     end
-  end)
+  )
 
 T["lsp_handlers"]["code action returns pdf and note for zotero citation"] = function()
   local dir = u.temp_dir()
@@ -447,12 +457,15 @@ T["lsp_handlers"]["code action returns pdf and note for zotero citation"] = func
   eq(r.err, vim.NIL)
   eq(#r.result, 2)
 
-  local titles = vim.iter(r.result):map(function(a) return a.title end):totable()
+  ---@param action {title: string}
+  ---@return string
+  local function title(action) return action.title end
+  local titles = vim.iter(r.result):map(title):totable()
 
   eq(titles[1], "Open PDF")
   eq(titles[2], "Get notes from Zotero")
   eq(r.result[1].command.arguments[1], vim.fs.joinpath(dir, "test.pdf"))
-  eq(r.result[2].edit.changes[vim.uri_from_fname(md)][1].newText:find("A note about stuff.", 1, true) ~= nil, true)
+  eq(r.result[2].edit.changes[vim.uri.from_fname(md)][1].newText:find("A note about stuff.", 1, true) ~= nil, true)
 end
 
 T["lsp_handlers"]["unknown requests return one empty response"] = function()
@@ -486,6 +499,33 @@ T["lsp_handlers"]["unknown notifications do not stop the client"] = function()
   eq(response.result.items[1].textEdit.newText, "smith2020")
 end
 
+T["lsp_handlers"]["completion responds once after the request returns"] = function()
+  setup_handler("---\nbibliography: refs.bib\n---\n\nSee @smi")
+  ---@type {deferred: boolean, calls: integer, fast: boolean, key: string}
+  local result = child.lua([[
+    local client
+    assert(vim.wait(3000, function()
+      client = vim.lsp.get_clients({ bufnr = 0, name = "bib_ls" })[1]
+      return client and client.initialized
+    end))
+    local calls, fast, key = 0, true, ""
+    assert(client:request("textDocument/completion", {
+      textDocument = { uri = vim.uri.from_buf(0) },
+      position = { line = 4, character = 7 },
+    }, function(err, response)
+      assert(not err, err and err.message)
+      calls = calls + 1
+      fast = vim.in_fast_event()
+      vim.api.nvim_get_current_buf()
+      key = response.items[1].textEdit.newText
+    end, 0))
+    local deferred = calls == 0
+    assert(vim.wait(3000, function() return calls > 0 end))
+    return { deferred = deferred, calls = calls, fast = fast, key = key }
+  ]])
+  eq(result, { deferred = true, calls = 1, fast = false, key = "smith2020" })
+end
+
 T["lsp_handlers"]["scheduled completion failures return an error"] = function()
   setup_handler("---\nbibliography: refs.bib\n---\n\nSee @smi")
   u.lsp_request(child, "textDocument/completion", { line = 4, character = 7 })
@@ -495,6 +535,75 @@ T["lsp_handlers"]["scheduled completion failures return an error"] = function()
 
   eq(response.err.code, vim.lsp.protocol.ErrorCodes.InternalError)
   eq(response.err.message:find("expected failure", 1, true) ~= nil, true)
+end
+
+T["lsp_handlers"]["converts notes in an async task"] = function()
+  ---@type {tasks: integer, calls: integer, text: string}
+  local result = child.lua([[
+    local async = vim.async
+    local run = async.run
+    local tasks, calls, text = 0, 0, ""
+    async.run = function(...)
+      tasks = tasks + 1
+      return run(...)
+    end
+    vim.system = function(_, _, callback)
+      callback({ code = 0, stdout = "converted" })
+      return {}
+    end
+    require("bib.utils.notes").to_markdown("original", function(value)
+      calls = calls + 1
+      text = value or ""
+    end)
+    assert(vim.wait(1000, function() return calls == 1 end))
+    async.run = run
+    return { tasks = tasks, calls = calls, text = text }
+  ]])
+  eq(result, { tasks = 1, calls = 1, text = "converted" })
+end
+
+T["lsp_handlers"]["note conversion returns safely from a fast process callback"] = function()
+  ---@type {calls: integer, fast: boolean, text: string, buffer: integer}
+  local result = child.lua([[
+    local calls, fast, text, buffer = 0, true, "", -1
+    vim.system = function(_, _, callback)
+      local timer = assert(vim.uv.new_timer())
+      timer:start(0, 0, function()
+        timer:stop()
+        timer:close()
+        callback({ code = 0, stdout = "converted" })
+      end)
+      return {}
+    end
+    require("bib.utils.notes").to_markdown("original", function(value)
+      calls = calls + 1
+      fast = vim.in_fast_event()
+      text = value or ""
+      buffer = vim.api.nvim_get_current_buf()
+    end)
+    assert(vim.wait(1000, function() return calls == 1 end))
+    return { calls = calls, fast = fast, text = text, buffer = buffer }
+  ]])
+  eq(result.calls, 1)
+  eq(result.fast, false)
+  eq(result.text, "converted")
+  assert(result.buffer > 0)
+end
+
+T["lsp_handlers"]["converts a note with the real Pandoc process"] = function()
+  ---@type {calls: integer, fast: boolean, text: string}
+  local result = child.lua([[
+    local calls, fast, text = 0, true, ""
+    require("bib.utils.notes").to_markdown("<p>Real note</p>", function(value)
+      calls = calls + 1
+      fast = vim.in_fast_event()
+      text = value or ""
+      vim.api.nvim_get_current_buf()
+    end)
+    assert(vim.wait(5000, function() return calls == 1 end))
+    return { calls = calls, fast = fast, text = vim.trim(text) }
+  ]])
+  eq(result, { calls = 1, fast = false, text = "Real note" })
 end
 
 T["lsp_handlers"]["Zotero note conversion does not block code actions"] = function()
@@ -519,7 +628,7 @@ T["lsp_handlers"]["Zotero note conversion does not block code actions"] = functi
     end
     local position = { line = 2, character = 13 }
     local ok = client:request("textDocument/codeAction", {
-      textDocument = { uri = vim.uri_from_bufnr(0) },
+      textDocument = { uri = vim.uri.from_buf(0) },
       range = { start = position, ["end"] = position },
       context = { diagnostics = {} },
     }, function(err, actions) response = { err = err, actions = actions } end, 0)
@@ -529,7 +638,7 @@ T["lsp_handlers"]["Zotero note conversion does not block code actions"] = functi
     assert(vim.wait(3000, function() return response ~= nil end))
     vim.system = original
     local action = response.actions and response.actions[2]
-    return { ok = ok, pending = pending, text = action and action.edit.changes[vim.uri_from_bufnr(0)][1].newText }
+    return { ok = ok, pending = pending, text = action and action.edit.changes[vim.uri.from_buf(0)][1].newText }
   ]])
 
   eq(result, { ok = true, pending = true, text = "Converted note\n" })
@@ -560,7 +669,7 @@ T["lsp_handlers"]["uses the original note when pandoc is unavailable"] = functio
   local response = u.lsp_request(child, "textDocument/codeAction", { line = 2, character = 13 })
   child.lua("vim.env.PATH = _G.original_path; _G.original_path = nil")
   eq(response.err, vim.NIL)
-  eq(response.result[2].edit.changes[vim.uri_from_fname(md)][1].newText, "<p>Original note</p>\n")
+  eq(response.result[2].edit.changes[vim.uri.from_fname(md)][1].newText, "<p>Original note</p>\n")
 end
 
 T["lsp_handlers"]["note conversion preserves order and falls back after timeout"] = function()
@@ -568,7 +677,7 @@ T["lsp_handlers"]["note conversion preserves order and falls back after timeout"
   local db_path = u.setup_zotero_db(child, dir)
   local md = vim.fs.joinpath(dir, "paper.md")
   u.write_file(child, md, "# Hello\n\nSee @ABC123#smith2020.")
-  ---@type {first: string, second: string, timeout: integer, text: string}
+  ---@type {first: string, second: string, timeout: integer, text: string, tasks: integer}
   local result = child.lua(string.format(
     [[
       local db = require("sqlite").new(%q)
@@ -583,15 +692,16 @@ T["lsp_handlers"]["note conversion preserves order and falls back after timeout"
         client = vim.lsp.get_clients({ bufnr = 0, name = "bib_ls" })[1]
         return client and client.initialized
       end))
-      local jobs, response = {}, nil
-      local original = vim.system
+      local jobs, response, tasks = {}, nil, 0
+      local original, run = vim.system, vim.async.run
+      vim.async.run = function(...) tasks = tasks + 1; return run(...) end
       vim.system = function(_, opts, callback)
         table.insert(jobs, { stdin = opts.stdin, timeout = opts.timeout, finish = callback })
         return {}
       end
       local position = { line = 2, character = 13 }
       assert(client:request("textDocument/codeAction", {
-        textDocument = { uri = vim.uri_from_bufnr(0) },
+        textDocument = { uri = vim.uri.from_buf(0) },
         range = { start = position, ["end"] = position },
         context = { diagnostics = {} },
       }, function(err, actions)
@@ -603,15 +713,19 @@ T["lsp_handlers"]["note conversion preserves order and falls back after timeout"
       assert(vim.wait(3000, function() return #jobs == 2 end))
       jobs[2].finish({ code = 124 })
       assert(vim.wait(3000, function() return response ~= nil end))
-      vim.system = original
-      return { first = jobs[1].stdin, second = jobs[2].stdin, timeout = jobs[2].timeout, text = response[2].edit.changes[vim.uri_from_bufnr(0)][1].newText }
+      vim.system, vim.async.run = original, run
+      return { first = jobs[1].stdin, second = jobs[2].stdin, timeout = jobs[2].timeout, text = response[2].edit.changes[vim.uri.from_buf(0)][1].newText, tasks = tasks }
     ]],
     db_path,
     md,
     db_path
   ))
 
-  eq(result, { first = "first html", second = "second html", timeout = 5000, text = "first converted\n\nsecond html\n" })
+  assert(result.tasks >= 3, "note conversion should run in a parent async task")
+  eq(
+    { first = result.first, second = result.second, timeout = result.timeout, text = result.text },
+    { first = "first html", second = "second html", timeout = 5000, text = "first converted\n\nsecond html\n" }
+  )
 end
 
 T["lsp_start"]["a buffer without a backend does not stop a shared client"] = function()
@@ -642,7 +756,7 @@ T["lsp_start"]["a buffer without a backend does not stop a shared client"] = fun
       local completion
       if alive then
         client:request("textDocument/completion", {
-          textDocument = { uri = vim.uri_from_bufnr(first) },
+          textDocument = { uri = vim.uri.from_buf(first) },
           position = { line = 4, character = 7 },
         }, function(_, value) completion = value end, first)
         vim.wait(3000, function() return completion ~= nil end)
@@ -684,7 +798,7 @@ T["lsp_handlers"]["saving a bibliography refreshes only its dependent buffers"] 
       end
       local function request(doc, method, position)
         local response = assert(doc.client:request_sync(method, {
-          textDocument = { uri = vim.uri_from_bufnr(doc.buf) },
+          textDocument = { uri = vim.uri.from_buf(doc.buf) },
           position = position,
         }, 3000, doc.buf))
         assert(not response.err, response.err and response.err.message)
@@ -714,9 +828,9 @@ T["lsp_handlers"]["saving a bibliography refreshes only its dependent buffers"] 
     refs
   ))
 
-  eq(result.first, vim.uri_from_fname(refs))
-  eq(result.second, vim.uri_from_fname(refs))
-  eq(result.other, vim.uri_from_fname(other_refs))
+  eq(result.first, vim.uri.from_fname(refs))
+  eq(result.second, vim.uri.from_fname(refs))
+  eq(result.other, vim.uri.from_fname(other_refs))
   eq(result.zotero:find("Test Title", 1, true) ~= nil, true)
 end
 
@@ -837,7 +951,7 @@ T["lsp_handlers"]["completes and resolves LaTeX citations from addbibresource"] 
   eq(completion.err, vim.NIL)
   eq(completion.result.items[1].textEdit.newText, "smith2020")
   eq(definition.err, vim.NIL)
-  eq(definition.result.uri, vim.uri_from_fname(refs))
+  eq(definition.result.uri, vim.uri.from_fname(refs))
 end
 
 T["lsp_handlers"]["LaTeX citation lookup selects the key under the cursor"] = function()
@@ -854,29 +968,32 @@ T["lsp_handlers"]["LaTeX citation lookup selects the key under the cursor"] = fu
   local definition = u.lsp_request(child, "textDocument/definition", { line = 2, character = other_col })
   local plain = u.lsp_request(child, "textDocument/definition", { line = 2, character = plain_col })
 
-  eq(definition.result.uri, vim.uri_from_fname(refs))
+  eq(definition.result.uri, vim.uri.from_fname(refs))
   eq(definition.result.range.start.line, 5)
   eq(plain.result, vim.NIL)
 end
 
-vim.iter({ "textDocument/hover", "textDocument/completion", "textDocument/definition", "textDocument/codeAction" }):each(function(method)
-  handler_cases[method .. " reports returned citation parser errors once"] = function()
-    setup_handler("---\nbibliography: refs.bib\n---\n\nSee @smith2020\n")
-    u.lsp_request(child, "textDocument/hover", { line = 4, character = 8 })
-    child.lua([[
+vim.iter({ "textDocument/hover", "textDocument/completion", "textDocument/definition", "textDocument/codeAction" }):each(
+  ---@param method string
+  function(method)
+    handler_cases[method .. " reports returned citation parser errors once"] = function()
+      setup_handler("---\nbibliography: refs.bib\n---\n\nSee @smith2020\n")
+      u.lsp_request(child, "textDocument/hover", { line = 4, character = 8 })
+      child.lua([[
       _G.original_get_parser = vim.treesitter.get_parser
       vim.treesitter.get_parser = function(buf, lang, ...)
         if lang == "markdown" then return nil, "returned citation parser error" end
         return _G.original_get_parser(buf, lang, ...)
       end
     ]])
-    local response = u.lsp_request(child, method, { line = 4, character = 8 })
-    child.lua("vim.treesitter.get_parser = _G.original_get_parser; _G.original_get_parser = nil")
+      local response = u.lsp_request(child, method, { line = 4, character = 8 })
+      child.lua("vim.treesitter.get_parser = _G.original_get_parser; _G.original_get_parser = nil")
 
-    eq(response.calls, 1)
-    eq(response.err.message, "returned citation parser error")
+      eq(response.calls, 1)
+      eq(response.err.message, "returned citation parser error")
+    end
   end
-end)
+)
 
 T["lsp_handlers"]["returned parser errors preserve the previous bibliography on reload"] = function()
   local dir = u.temp_dir()
@@ -885,7 +1002,7 @@ T["lsp_handlers"]["returned parser errors preserve the previous bibliography on 
   u.write_file(child, md, "---\nbibliography: refs.bib\n---\n\nSee @smith2020.")
   child.lua(string.format("require('bib').setup({ zotero = { database = %q } }); vim.cmd.edit(%q)", vim.fs.joinpath(dir, "missing.sqlite"), md))
   local position = { line = 4, character = 8 }
-  eq(u.lsp_request(child, "textDocument/definition", position).result.uri, vim.uri_from_fname(refs))
+  eq(u.lsp_request(child, "textDocument/definition", position).result.uri, vim.uri.from_fname(refs))
   ---@type string[]
   local messages = child.lua([[
     local original = vim.treesitter.get_parser
@@ -901,7 +1018,7 @@ T["lsp_handlers"]["returned parser errors preserve the previous bibliography on 
   ]])
 
   local definition = u.lsp_request(child, "textDocument/definition", position)
-  eq(definition.result.uri, vim.uri_from_fname(refs))
+  eq(definition.result.uri, vim.uri.from_fname(refs))
   eq(#messages, 1)
   eq(messages[1]:find("returned reload parser error", 1, true) ~= nil, true)
 end
@@ -915,7 +1032,7 @@ T["lsp_handlers"]["document save preserves the previous bibliography when reload
   u.write_file(child, md, "---\nbibliography: refs.bib\n---\n\nSee @smith2020.")
   child.lua(string.format("require('bib').setup({ zotero = { database = %q } }); vim.cmd.edit(%q)", vim.fs.joinpath(dir, "missing.sqlite"), md))
   local position = { line = 4, character = 8 }
-  eq(u.lsp_request(child, "textDocument/definition", position).result.uri, vim.uri_from_fname(first))
+  eq(u.lsp_request(child, "textDocument/definition", position).result.uri, vim.uri.from_fname(first))
   ---@type string[]
   local messages = child.lua([[
     vim.api.nvim_buf_set_lines(0, 1, 2, false, { "bibliography: next.bib" })
@@ -932,7 +1049,7 @@ T["lsp_handlers"]["document save preserves the previous bibliography when reload
   ]])
 
   local definition = u.lsp_request(child, "textDocument/definition", position)
-  eq(definition.result.uri, vim.uri_from_fname(first))
+  eq(definition.result.uri, vim.uri.from_fname(first))
   eq(#messages, 1)
   eq(messages[1]:find("injected reload failure", 1, true) ~= nil, true)
 end
@@ -959,7 +1076,7 @@ T["lsp_handlers"]["bibliography save reports one reload error and preserves depe
       end
       local function hover(doc)
         local response = assert(doc.client:request_sync("textDocument/hover", {
-          textDocument = { uri = vim.uri_from_bufnr(doc.buf) },
+          textDocument = { uri = vim.uri.from_buf(doc.buf) },
           position = { line = 4, character = 8 },
         }, 3000, doc.buf))
         assert(not response.err, response.err and response.err.message)

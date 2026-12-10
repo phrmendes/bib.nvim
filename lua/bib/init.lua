@@ -24,7 +24,7 @@
 --- Requirements ~
 --- *bib-requirements*
 ---
---- Neovim 0.12 or newer is required. Install the Tree-sitter parsers for the
+--- Neovim 0.13 or newer is required. Install the Tree-sitter parsers for the
 --- features you use:
 --- - `markdown` and `markdown_inline` for Markdown citations.
 --- - `yaml` for a bibliography in Markdown frontmatter.
@@ -138,6 +138,7 @@ local bib = {}
 ---@param opts? BibConfig Options that override the defaults.
 ---@return string|nil error Setup error, or nil on success.
 function bib.setup(opts)
+  if vim.fn.has("nvim-0.13") == 0 then return "Neovim 0.13 or newer is required" end
   local ok, setup_err = pcall(function()
     bib.options = vim.tbl_deep_extend("force", defaults, opts or {})
 

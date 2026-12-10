@@ -14,22 +14,24 @@ local function open_citation()
   u.write_file(child, refs, entry)
   u.write_file(child, md, "---\nbibliography: refs.bib\n---\n\nSee @smith2020.")
   child.lua(string.format("require('bib').setup({ zotero = { database = %q } }); vim.cmd.edit(%q)", vim.fs.joinpath(dir, "missing.sqlite"), md))
-  eq(u.lsp_request(child, "textDocument/definition", { line = 4, character = 8 }).result.uri, vim.uri_from_fname(refs))
+  eq(u.lsp_request(child, "textDocument/definition", { line = 4, character = 8 }).result.uri, vim.uri.from_fname(refs))
   return refs
 end
 
 local query_cases = test.new_set() ---@type table<string, fun()>
 T["query_errors"] = query_cases
 
-vim.iter({ { name = "strings", marker = "(string" }, { name = "entries", marker = "(entry" } }):each(function(case)
-  query_cases[case.name .. " query failures reach the command"] = function()
-    local dir = u.temp_dir()
-    local md = vim.fs.joinpath(dir, "paper.md")
-    u.write_file(child, vim.fs.joinpath(dir, "refs.bib"), entry)
-    u.write_file(child, md, "---\nbibliography: refs.bib\n---\n\nSee @smith2020.")
-    ---@type {messages: string[], warnings: string[]}
-    local result = child.lua(string.format(
-      [[
+vim.iter({ { name = "strings", marker = "(string" }, { name = "entries", marker = "(entry" } }):each(
+  ---@param case {name: string, marker: string}
+  function(case)
+    query_cases[case.name .. " query failures reach the command"] = function()
+      local dir = u.temp_dir()
+      local md = vim.fs.joinpath(dir, "paper.md")
+      u.write_file(child, vim.fs.joinpath(dir, "refs.bib"), entry)
+      u.write_file(child, md, "---\nbibliography: refs.bib\n---\n\nSee @smith2020.")
+      ---@type {messages: string[], warnings: string[]}
+      local result = child.lua(string.format(
+        [[
         local parse = vim.treesitter.query.parse
         vim.treesitter.query.parse = function(lang, text)
           local query = parse(lang, text)
@@ -46,15 +48,16 @@ vim.iter({ { name = "strings", marker = "(string" }, { name = "entries", marker 
         vim.treesitter.query.parse = parse
         return { messages = messages, warnings = warnings }
       ]],
-      case.marker,
-      vim.fs.joinpath(dir, "missing.sqlite"),
-      md
-    ))
+        case.marker,
+        vim.fs.joinpath(dir, "missing.sqlite"),
+        md
+      ))
 
-    eq(vim.list_contains(result.messages, "No entries found"), true)
-    eq(vim.iter(result.warnings):any(function(message) return message:find("query iteration failed", 1, true) ~= nil end), true)
+      eq(vim.list_contains(result.messages, "No entries found"), true)
+      eq(table.concat(result.warnings, "\n"):find("query iteration failed", 1, true) ~= nil, true)
+    end
   end
-end)
+)
 
 local parser_cases = test.new_set() ---@type table<string, fun()>
 T["parser_returns"] = parser_cases
@@ -93,7 +96,7 @@ vim.iter({ "bibtex", "markdown", "yaml", "latex" }):each(function(language)
 
     eq(result.after, result.before)
     eq(vim.list_contains(result.messages, "No entries found"), true)
-    eq(vim.iter(result.warnings):any(function(message) return message:find("returned " .. language .. " parser error", 1, true) ~= nil end), true)
+    eq(table.concat(result.warnings, "\n"):find("returned " .. language .. " parser error", 1, true) ~= nil, true)
   end
 end)
 
@@ -105,15 +108,17 @@ vim
     { name = "search finds bibliography entries", has_bib = true },
     { name = "search reports when no backend has entries", has_bib = false },
   })
-  :each(function(case)
-    load_cases[case.name] = function()
-      local dir = u.temp_dir()
-      local md = vim.fs.joinpath(dir, "paper.md")
-      if case.has_bib then u.write_file(child, vim.fs.joinpath(dir, "refs.bib"), entry) end
-      u.write_file(child, md, case.has_bib and "---\nbibliography: refs.bib\n---\n" or "# No bib")
-      ---@type {count: integer, missing: boolean}
-      local result = child.lua(string.format(
-        [[
+  :each(
+    ---@param case {name: string, has_bib: boolean}
+    function(case)
+      load_cases[case.name] = function()
+        local dir = u.temp_dir()
+        local md = vim.fs.joinpath(dir, "paper.md")
+        if case.has_bib then u.write_file(child, vim.fs.joinpath(dir, "refs.bib"), entry) end
+        u.write_file(child, md, case.has_bib and "---\nbibliography: refs.bib\n---\n" or "# No bib")
+        ---@type {count: integer, missing: boolean}
+        local result = child.lua(string.format(
+          [[
           local items, messages = nil, {}
           vim.ui.select = function(value) items = value end
           vim.notify = function(message) table.insert(messages, message) end
@@ -123,13 +128,14 @@ vim
           assert(vim.wait(3000, function() return items ~= nil or vim.list_contains(messages, "No entries found") end))
           return { count = items and #items or 0, missing = vim.list_contains(messages, "No entries found") }
         ]],
-        vim.fs.joinpath(dir, "missing.sqlite"),
-        md
-      ))
+          vim.fs.joinpath(dir, "missing.sqlite"),
+          md
+        ))
 
-      eq(result, { count = case.has_bib and 1 or 0, missing = not case.has_bib })
+        eq(result, { count = case.has_bib and 1 or 0, missing = not case.has_bib })
+      end
     end
-  end)
+  )
 
 T["parse"] = test.new_set()
 
@@ -140,7 +146,7 @@ T["parse"]["reload preserves an open modified bibliography buffer"] = function()
   u.write_file(child, md, "---\nbibliography: refs.bib\n---\n\nSee @smith2020.")
   child.lua(string.format("require('bib').setup({ zotero = { database = %q } }); vim.cmd.edit(%q)", vim.fs.joinpath(dir, "missing.sqlite"), md))
   local position = { line = 4, character = 8 }
-  eq(u.lsp_request(child, "textDocument/definition", position).result.uri, vim.uri_from_fname(bib_path))
+  eq(u.lsp_request(child, "textDocument/definition", position).result.uri, vim.uri.from_fname(bib_path))
 
   ---@type integer
   local bib_buf = child.lua(string.format(
@@ -159,7 +165,7 @@ T["parse"]["reload preserves an open modified bibliography buffer"] = function()
   eq(child.api.nvim_buf_is_valid(bib_buf), true)
   eq(child.api.nvim_buf_get_lines(bib_buf, 0, 1, false), { "@article{unsaved," })
   eq(child.lua_get(string.format("vim.bo[%d].modified", bib_buf)), true)
-  eq(u.lsp_request(child, "textDocument/definition", position).result.uri, vim.uri_from_fname(bib_path))
+  eq(u.lsp_request(child, "textDocument/definition", position).result.uri, vim.uri.from_fname(bib_path))
 end
 
 T["parse"]["deletes its scratch buffer when the parser fails"] = function()
@@ -182,7 +188,7 @@ T["parse"]["deletes its scratch buffer when the parser fails"] = function()
   eq(result.after, result.before)
   eq(#result.messages, 1)
   eq(result.messages[1]:find("parser failure", 1, true) ~= nil, true)
-  eq(u.lsp_request(child, "textDocument/definition", { line = 4, character = 8 }).result.uri, vim.uri_from_fname(refs))
+  eq(u.lsp_request(child, "textDocument/definition", { line = 4, character = 8 }).result.uri, vim.uri.from_fname(refs))
 end
 
 T["parse"]["keeps hash characters inside visible fields"] = function()
@@ -242,20 +248,23 @@ vim
     { name = "nested braces keep internal hashes", value = [[{left{middle#right}end} # journal]], expected = "left{middle#right}endExpanded" },
     { name = "escaped quotes keep the hash quoted", value = [=["left\"#right" # journal]=], expected = [=[left\"#rightExpanded]=] },
   })
-  :each(function(case)
-    concat_cases[case.name] = function()
-      local dir = u.temp_dir()
-      local refs = vim.fs.joinpath(dir, "refs.bib")
-      local md = vim.fs.joinpath(dir, "paper.md")
-      u.write_file(child, refs, "@string{journal = {Expanded}}\n@article{example, title = " .. case.value .. "}")
-      u.write_file(child, md, "---\nbibliography: refs.bib\n---\n\nSee @example.")
-      child.lua(string.format("require('bib').setup({ zotero = { database = %q } }); vim.cmd.edit(%q)", vim.fs.joinpath(dir, "missing.sqlite"), md))
+  :each(
+    ---@param case {name: string, value: string, expected: string}
+    function(case)
+      concat_cases[case.name] = function()
+        local dir = u.temp_dir()
+        local refs = vim.fs.joinpath(dir, "refs.bib")
+        local md = vim.fs.joinpath(dir, "paper.md")
+        u.write_file(child, refs, "@string{journal = {Expanded}}\n@article{example, title = " .. case.value .. "}")
+        u.write_file(child, md, "---\nbibliography: refs.bib\n---\n\nSee @example.")
+        child.lua(string.format("require('bib').setup({ zotero = { database = %q } }); vim.cmd.edit(%q)", vim.fs.joinpath(dir, "missing.sqlite"), md))
 
-      local response = u.lsp_request(child, "textDocument/hover", { line = 4, character = 8 })
-      eq(response.err, vim.NIL)
-      eq(response.result.contents.value, "# " .. case.expected)
+        local response = u.lsp_request(child, "textDocument/hover", { line = 4, character = 8 })
+        eq(response.err, vim.NIL)
+        eq(response.result.contents.value, "# " .. case.expected)
+      end
     end
-  end)
+  )
 
 T["parse"]["missing YAML parser reports the error and deletes its scratch buffer"] = function()
   local refs = open_citation()
@@ -277,7 +286,7 @@ T["parse"]["missing YAML parser reports the error and deletes its scratch buffer
   eq(result.after, result.before)
   eq(#result.messages, 1)
   eq(result.messages[1]:find("YAML parser unavailable", 1, true) ~= nil, true)
-  eq(u.lsp_request(child, "textDocument/definition", { line = 4, character = 8 }).result.uri, vim.uri_from_fname(refs))
+  eq(u.lsp_request(child, "textDocument/definition", { line = 4, character = 8 }).result.uri, vim.uri.from_fname(refs))
 end
 
 T["parse"]["deletes its scratch buffer when buffer setup fails"] = function()
@@ -300,7 +309,7 @@ T["parse"]["deletes its scratch buffer when buffer setup fails"] = function()
   eq(result.after, result.before)
   eq(#result.messages, 1)
   eq(result.messages[1]:find("scratch setup failed", 1, true) ~= nil, true)
-  eq(u.lsp_request(child, "textDocument/definition", { line = 4, character = 8 }).result.uri, vim.uri_from_fname(refs))
+  eq(u.lsp_request(child, "textDocument/definition", { line = 4, character = 8 }).result.uri, vim.uri.from_fname(refs))
 end
 
 T["load"]["an unreadable bibliography preserves the previous entries"] = function()
@@ -310,7 +319,7 @@ T["load"]["an unreadable bibliography preserves the previous entries"] = functio
   u.write_file(child, md, "---\nbibliography: refs.bib\n---\n\nSee @smith2020.")
   child.lua(string.format("require('bib').setup({ zotero = { database = %q } }); vim.cmd.edit(%q)", vim.fs.joinpath(dir, "missing.sqlite"), md))
   local position = { line = 4, character = 8 }
-  eq(u.lsp_request(child, "textDocument/definition", position).result.uri, vim.uri_from_fname(refs))
+  eq(u.lsp_request(child, "textDocument/definition", position).result.uri, vim.uri.from_fname(refs))
   ---@type string[]
   local messages = child.lua(string.format(
     [[
@@ -328,7 +337,7 @@ T["load"]["an unreadable bibliography preserves the previous entries"] = functio
     refs
   ))
 
-  eq(u.lsp_request(child, "textDocument/definition", position).result.uri, vim.uri_from_fname(refs))
+  eq(u.lsp_request(child, "textDocument/definition", position).result.uri, vim.uri.from_fname(refs))
   eq(#messages, 1)
   eq(messages[1]:find("cannot read", 1, true) ~= nil, true)
 end
@@ -355,7 +364,7 @@ T["parse"]["scratch cleanup failure preserves the previous bibliography"] = func
   eq(result.after, result.before)
   eq(#result.messages, 1)
   eq(result.messages[1]:find("scratch cleanup failure", 1, true) ~= nil, true)
-  eq(u.lsp_request(child, "textDocument/definition", { line = 4, character = 8 }).result.uri, vim.uri_from_fname(refs))
+  eq(u.lsp_request(child, "textDocument/definition", { line = 4, character = 8 }).result.uri, vim.uri.from_fname(refs))
 end
 
 T["parse"]["scratch cleanup failure does not replace the setup error"] = function()
@@ -390,7 +399,7 @@ T["parse"]["scratch cleanup failure does not replace the setup error"] = functio
   eq(result.messages[1]:find("primary setup failure", 1, true) ~= nil, true)
   eq(#result.warnings, 1)
   eq(result.warnings[1]:find("cleanup failure", 1, true) ~= nil, true)
-  eq(u.lsp_request(child, "textDocument/definition", { line = 4, character = 8 }).result.uri, vim.uri_from_fname(refs))
+  eq(u.lsp_request(child, "textDocument/definition", { line = 4, character = 8 }).result.uri, vim.uri.from_fname(refs))
 end
 
 T["parse"]["YAML scratch cleanup preserves the parser error"] = function()
@@ -425,6 +434,6 @@ T["parse"]["YAML scratch cleanup preserves the parser error"] = function()
   eq(result.messages[1]:find("primary YAML failure", 1, true) ~= nil, true)
   eq(#result.warnings, 1)
   eq(result.warnings[1]:find("YAML cleanup failure", 1, true) ~= nil, true)
-  eq(u.lsp_request(child, "textDocument/definition", { line = 4, character = 8 }).result.uri, vim.uri_from_fname(refs))
+  eq(u.lsp_request(child, "textDocument/definition", { line = 4, character = 8 }).result.uri, vim.uri.from_fname(refs))
 end
 return T

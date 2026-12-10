@@ -1,14 +1,16 @@
 vim.g.did_bib_plugin = true
 
-vim.opt.runtimepath:prepend(vim.uv.cwd())
-package.path = vim.fs.joinpath(vim.uv.cwd(), "lua", "?.lua") .. ";" .. vim.fs.joinpath(vim.uv.cwd(), "lua", "?", "init.lua") .. ";" .. package.path
+local root = assert(vim.uv.cwd())
+vim.opt.runtimepath:prepend(root)
+package.path = vim.fs.joinpath(root, "lua", "?.lua") .. ";" .. vim.fs.joinpath(root, "lua", "?", "init.lua") .. ";" .. package.path
 
 if #vim.api.nvim_list_uis() == 0 then
   local mini = vim.env.MINI_NVIM ---@type string|nil
   local sqlite = vim.env.SQLITE_LUA ---@type string|nil
   assert(mini and mini ~= "", "MINI_NVIM is not set. Run this config through `devenv test`.")
   assert(sqlite and sqlite ~= "", "SQLITE_LUA is not set. Run this config through devenv test.")
-  vim.opt.runtimepath:append({ mini, sqlite })
+  vim.opt.runtimepath:append(mini)
+  vim.opt.runtimepath:append(sqlite)
 
   local grammars_dir = vim.env.BIB_GRAMMARS ---@type string|nil
 

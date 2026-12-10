@@ -1,0 +1,11 @@
+{
+  "name": "bib.nvim",
+  "description": "Citation completion and Zotero actions for Neovim.",
+  "engines": {
+    "nvim": ">=0.13.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/phrmendes/bib.nvim"
+  }
+}

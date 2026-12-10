@@ -4,11 +4,13 @@ bib.nvim provides citation completion, hover, definitions, and Zotero actions fo
 
 ## Installation
 
-Install the plugin with [vim.pack](https://neovim.io/doc/user/usr_05.html#vim.pack) on Neovim 0.12 or newer:
+Install the plugin with [vim.pack](https://neovim.io/doc/user/usr_05.html#vim.pack) on Neovim 0.13 or newer:
 
 ```lua
 vim.pack.add({ "https://github.com/phrmendes/bib.nvim" })
 ```
+
+Neovim 0.13 reads the `pkg.json` manifest. `vim.pack` does not install dependencies automatically.
 
 For Zotero, also install [sqlite.lua](https://github.com/kkharji/sqlite.lua):
 

@@ -80,85 +80,95 @@ end
 ---@param callback BibLspCallback Receives completion items or an LSP error.
 ---@private
 handlers["textDocument/completion"] = function(params, callback)
-  vim.schedule(function()
-    local ok, handler_err = pcall(function()
-      local lnum, char, bufnr = position(params)
+  vim.async
+    .run(
+      ---@return nil
+      function()
+        vim.async.sleep(0)
+        local ok, handler_err = pcall(function()
+          local lnum, char, bufnr = position(params)
 
-      local lang = vim.bo[bufnr].filetype == "tex" and "latex" or "markdown"
-      local node = vim.treesitter.get_node({ bufnr = bufnr, lang = lang, pos = { lnum, char }, ignore_injections = false }) ---@type TSNode|nil
+          local lang = vim.bo[bufnr].filetype == "tex" and "latex" or "markdown"
+          local node = vim.treesitter.get_node({ bufnr = bufnr, lang = lang, pos = { lnum, char }, ignore_injections = false }) ---@type TSNode|nil
 
-      local skip = { fenced_code_block = true, code_fence_content = true, code_span = true }
+          local skip = { fenced_code_block = true, code_fence_content = true, code_span = true }
 
-      while node do
-        if skip[node:type()] then
-          callback(nil, { isIncomplete = false, items = {} })
-          return
-        end
+          while node do
+            if skip[node:type()] then
+              callback(nil, { isIncomplete = false, items = {} })
+              return
+            end
 
-        local parent = node:parent() ---@type TSNode|nil
-        node = parent
+            local parent = node:parent() ---@type TSNode|nil
+            node = parent
+          end
+
+          local line = vim.api.nvim_buf_get_lines(bufnr, lnum, lnum + 1, false)[1] or ""
+          local cursor = char + 1
+          ---@param span {s: integer, e: integer}
+          ---@return boolean
+          local function contains(span) return cursor >= span.s and cursor <= span.e end
+          local in_code = vim.iter(require("bib.utils.conceal").inline_code_ranges(line)):any(contains)
+          if in_code then
+            callback(nil, { isIncomplete = false, items = {} })
+            return
+          end
+
+          local word, err = citekey_at(bufnr, lnum, char, true)
+          if err ~= nil then
+            callback({ code = vim.lsp.protocol.ErrorCodes.InternalError, message = err })
+            return
+          end
+
+          if not word then
+            callback(nil, { isIncomplete = false, items = {} })
+            return
+          end
+
+          local range = {
+            start = { line = lnum, character = char - #word },
+            ["end"] = { line = lnum, character = char },
+          }
+
+          local backend
+          backend, err = ensure_backend(bufnr)
+          if err ~= nil then
+            callback({ code = vim.lsp.protocol.ErrorCodes.InternalError, message = err })
+            return
+          end
+
+          if not backend then
+            callback(nil, { isIncomplete = false, items = {} })
+            return
+          end
+
+          ---@param entry BibEntryLike
+          ---@return lsp.CompletionItem
+          local function completion_item(entry)
+            local label = string.format("%s [%s]", display_key(entry), entry.type)
+
+            if entry.fields.author then label = label .. " " .. entry.fields.author end
+
+            if entry.fields.year then label = label .. " (" .. entry.fields.year .. ")" end
+
+            if #label > c.COMPLETION_MAX_LABEL then label = label:sub(1, c.COMPLETION_MAX_LABEL - 3) .. "..." end
+
+            return {
+              label = label,
+              kind = vim.lsp.protocol.CompletionItemKind.Reference,
+              textEdit = { newText = entry.key, range = range },
+              data = { bufnr = bufnr },
+            }
+          end
+          local items = vim.iter(backend:match(word)):map(completion_item):totable()
+
+          callback(nil, { isIncomplete = false, items = items })
+        end)
+        if not ok then callback({ code = vim.lsp.protocol.ErrorCodes.InternalError, message = tostring(handler_err) }) end
+        return nil
       end
-
-      local line = vim.api.nvim_buf_get_lines(bufnr, lnum, lnum + 1, false)[1] or ""
-      local cursor = char + 1
-      local in_code = vim.iter(require("bib.utils.conceal").inline_code_ranges(line)):any(function(span) return cursor >= span.s and cursor <= span.e end)
-      if in_code then
-        callback(nil, { isIncomplete = false, items = {} })
-        return
-      end
-
-      local word, err = citekey_at(bufnr, lnum, char, true)
-      if err ~= nil then
-        callback({ code = vim.lsp.protocol.ErrorCodes.InternalError, message = err })
-        return
-      end
-
-      if not word then
-        callback(nil, { isIncomplete = false, items = {} })
-        return
-      end
-
-      local range = {
-        start = { line = lnum, character = char - #word },
-        ["end"] = { line = lnum, character = char },
-      }
-
-      local backend
-      backend, err = ensure_backend(bufnr)
-      if err ~= nil then
-        callback({ code = vim.lsp.protocol.ErrorCodes.InternalError, message = err })
-        return
-      end
-
-      if not backend then
-        callback(nil, { isIncomplete = false, items = {} })
-        return
-      end
-
-      ---@param entry BibEntryLike
-      ---@return lsp.CompletionItem
-      local function completion_item(entry)
-        local label = string.format("%s [%s]", display_key(entry), entry.type)
-
-        if entry.fields.author then label = label .. " " .. entry.fields.author end
-
-        if entry.fields.year then label = label .. " (" .. entry.fields.year .. ")" end
-
-        if #label > c.COMPLETION_MAX_LABEL then label = label:sub(1, c.COMPLETION_MAX_LABEL - 3) .. "..." end
-
-        return {
-          label = label,
-          kind = vim.lsp.protocol.CompletionItemKind.Reference,
-          textEdit = { newText = entry.key, range = range },
-          data = { bufnr = bufnr },
-        }
-      end
-      local items = vim.iter(backend:match(word)):map(completion_item):totable()
-
-      callback(nil, { isIncomplete = false, items = items })
-    end)
-    if not ok then callback({ code = vim.lsp.protocol.ErrorCodes.InternalError, message = tostring(handler_err) }) end
-  end)
+    )
+    :raise_on_error()
 end
 
 --- Add details to a citation completion.
@@ -197,7 +207,7 @@ end
 ---@param callback BibLspCallback Receives the definition location, or nil if absent.
 ---@private
 handlers["textDocument/definition"] = function(params, callback)
-  local backend, err = ensure_backend(vim.uri_to_bufnr(params.textDocument.uri))
+  local backend, err = ensure_backend(vim.uri.to_buf(params.textDocument.uri))
   if err ~= nil then return callback({ code = vim.lsp.protocol.ErrorCodes.InternalError, message = err }) end
 
   if not backend then
@@ -224,7 +234,7 @@ end
 ---@param callback BibLspCallback Receives hover content, or nil if absent.
 ---@private
 handlers["textDocument/hover"] = function(params, callback)
-  local backend, err = ensure_backend(vim.uri_to_bufnr(params.textDocument.uri))
+  local backend, err = ensure_backend(vim.uri.to_buf(params.textDocument.uri))
   if err ~= nil then return callback({ code = vim.lsp.protocol.ErrorCodes.InternalError, message = err }) end
 
   if not backend then
@@ -256,7 +266,7 @@ end
 ---@param callback BibLspCallback Receives code actions or an LSP error.
 ---@private
 handlers["textDocument/codeAction"] = function(params, callback)
-  local bufnr = vim.uri_to_bufnr(params.textDocument.uri)
+  local bufnr = vim.uri.to_buf(params.textDocument.uri)
   local backend, err = ensure_backend(bufnr)
   if err ~= nil then return callback({ code = vim.lsp.protocol.ErrorCodes.InternalError, message = err }) end
 

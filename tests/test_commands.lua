@@ -55,7 +55,7 @@ T["setup"]["reports a missing bibliography query through the command"] = functio
   ))
 
   eq(vim.list_contains(result.messages, "No entries found"), true)
-  eq(vim.iter(result.warnings):any(function(message) return message:find("query not found", 1, true) ~= nil end), true)
+  eq(table.concat(result.warnings, "\n"):find("query not found", 1, true) ~= nil, true)
 end
 
 T["setup"]["reports runtime query lookup errors through the command"] = function()
@@ -86,7 +86,7 @@ T["setup"]["reports runtime query lookup errors through the command"] = function
   ))
 
   eq(vim.list_contains(result.messages, "No entries found"), true)
-  eq(vim.iter(result.warnings):any(function(message) return message:find("lookup failed", 1, true) ~= nil end), true)
+  eq(table.concat(result.warnings, "\n"):find("lookup failed", 1, true) ~= nil, true)
 end
 
 T["search"] = test.new_set()
@@ -109,6 +109,56 @@ T["search"]["the default command opens the reference picker"] = function()
   ))
 
   eq(child.lua_get("_G.default_items and #_G.default_items or 0"), 1)
+end
+
+T["search"]["opens a reference with Neovim's default selector"] = function()
+  local dir = u.temp_dir()
+  local refs = vim.fs.joinpath(dir, "refs.bib")
+  local md = vim.fs.joinpath(dir, "paper.md")
+  u.write_file(child, refs, entry)
+  u.write_file(child, md, "---\nbibliography: refs.bib\n---\n")
+  ---@type string
+  local result = child.lua(
+    [[
+    local md, refs, dir = ...
+    vim.cmd.edit(md)
+    assert(not require("bib").setup({ zotero = { database = dir .. "/missing.sqlite" } }))
+    vim.api.nvim_feedkeys(vim.keycode("1<CR>"), "t", false)
+    vim.cmd("Bib")
+    assert(vim.wait(5000, function() return vim.api.nvim_buf_get_name(0) == refs end))
+    return vim.api.nvim_buf_get_name(0)
+  ]],
+    { md, refs, dir }
+  )
+  eq(result, refs)
+end
+
+T["search"]["runs selection in an async task"] = function()
+  local dir = u.temp_dir()
+  local md = vim.fs.joinpath(dir, "paper.md")
+  u.write_file(child, vim.fs.joinpath(dir, "refs.bib"), entry)
+  u.write_file(child, md, "---\nbibliography: refs.bib\n---\n")
+  ---@type {tasks: integer, items: integer}
+  local result = child.lua(
+    [[
+    local md, dir = ...
+    local async, count, items = vim.async, 0, 0
+    local run = async.run
+    async.run = function(...)
+      count = count + 1
+      return run(...)
+    end
+    vim.cmd.edit(md)
+    assert(not require("bib").setup({ zotero = { database = dir .. "/missing.sqlite" } }))
+    vim.ui.select = function(rows, _, callback) items = #rows; callback(nil) end
+    vim.cmd("Bib")
+    assert(vim.wait(3000, function() return items > 0 end))
+    async.run = run
+    return { tasks = count, items = items }
+  ]],
+    { md, dir }
+  )
+  eq(result, { tasks = 1, items = 1 })
 end
 
 T["search"]["unknown subcommands report an error"] = function()
@@ -149,11 +199,17 @@ T["search"]["shows bib entries in picker"] = function()
 
   eq(#items, 2)
 
-  local has_test = vim.iter(items):find(function(i) return i.display:find("Test") ~= nil end) ~= nil
+  ---@param item {display: string, key: string|nil, zotkey: string|nil}
+  ---@return boolean
+  local function is_test(item) return item.display:find("Test") ~= nil end
+  local has_test = vim.iter(items):find(is_test) ~= nil
 
   eq(has_test, true)
 
-  local has_book = vim.iter(items):find(function(i) return i.display:find("Book") ~= nil end) ~= nil
+  ---@param item {display: string, key: string|nil, zotkey: string|nil}
+  ---@return boolean
+  local function is_book(item) return item.display:find("Book") ~= nil end
+  local has_book = vim.iter(items):find(is_book) ~= nil
 
   eq(has_book, true)
 end
@@ -303,10 +359,13 @@ end
 
 T["search"]["overlapping pickers retain their bibliography"] = function()
   local first, second = u.temp_dir(), u.temp_dir()
-  vim.iter({ first, second }):each(function(dir)
-    u.write_file(child, vim.fs.joinpath(dir, "refs.bib"), entry)
-    u.write_file(child, vim.fs.joinpath(dir, "paper.md"), "---\nbibliography: refs.bib\n---\n")
-  end)
+  vim.iter({ first, second }):each(
+    ---@param dir string
+    function(dir)
+      u.write_file(child, vim.fs.joinpath(dir, "refs.bib"), entry)
+      u.write_file(child, vim.fs.joinpath(dir, "paper.md"), "---\nbibliography: refs.bib\n---\n")
+    end
+  )
 
   child.lua(string.format(
     [[
@@ -332,39 +391,48 @@ end
 
 T["search"]["scheduled search and selection use the original window"] = function()
   local first, second = u.temp_dir(), u.temp_dir()
-  vim.iter({ first, second }):each(function(dir)
-    u.write_file(child, vim.fs.joinpath(dir, "refs.bib"), entry)
-    u.write_file(child, vim.fs.joinpath(dir, "paper.md"), "---\nbibliography: refs.bib\n---\n")
-  end)
-  ---@type {original: string, other: string}
+  vim.iter({ first, second }):each(
+    ---@param dir string
+    function(dir)
+      u.write_file(child, vim.fs.joinpath(dir, "refs.bib"), entry)
+      u.write_file(child, vim.fs.joinpath(dir, "paper.md"), "---\nbibliography: refs.bib\n---\n")
+    end
+  )
+  ---@type {original: string, other: string, selector_in_original: boolean}
   local result = child.lua(
     [[
     local first, second = ...
     require("bib").setup({ zotero = { database = vim.fs.joinpath(first, "missing.sqlite") } })
     vim.cmd.edit(vim.fs.joinpath(first, "paper.md"))
     local original = vim.api.nvim_get_current_win()
-    local selection
-    vim.ui.select = function(items, _, choose) selection = function() choose(items[1]) end end
+    local selection, selector_window
+    vim.ui.select = function(items, _, choose)
+      selector_window = vim.api.nvim_get_current_win()
+      selection = function() choose(items[1]) end
+    end
     vim.cmd("Bib")
     vim.cmd("vnew")
     vim.cmd.edit(vim.fs.joinpath(second, "paper.md"))
     local other = vim.api.nvim_get_current_win()
     assert(vim.wait(3000, function() return selection ~= nil end))
     selection()
-    return { original = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(original)), other = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(other)) }
+    return { original = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(original)), other = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(other)), selector_in_original = selector_window == original }
   ]],
     { first, second }
   )
 
-  eq(result, { original = vim.fs.joinpath(first, "refs.bib"), other = vim.fs.joinpath(second, "paper.md") })
+  eq(result, { original = vim.fs.joinpath(first, "refs.bib"), other = vim.fs.joinpath(second, "paper.md"), selector_in_original = true })
 end
 
 T["search"]["scheduled search retains the original buffer after editing another document"] = function()
   local first, second = u.temp_dir(), u.temp_dir()
-  vim.iter({ first, second }):each(function(dir)
-    u.write_file(child, vim.fs.joinpath(dir, "refs.bib"), entry)
-    u.write_file(child, vim.fs.joinpath(dir, "paper.md"), "---\nbibliography: refs.bib\n---\n")
-  end)
+  vim.iter({ first, second }):each(
+    ---@param dir string
+    function(dir)
+      u.write_file(child, vim.fs.joinpath(dir, "refs.bib"), entry)
+      u.write_file(child, vim.fs.joinpath(dir, "paper.md"), "---\nbibliography: refs.bib\n---\n")
+    end
+  )
   ---@type string
   local selected = child.lua(
     [[

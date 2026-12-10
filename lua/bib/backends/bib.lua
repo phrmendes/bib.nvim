@@ -45,12 +45,21 @@ function Backend:load(bufnr)
   self.entries = entries or {}
 end
 
+--- Return a bibliography entry from a key-value pair.
+---@param _ string
+---@param entry BibEntry
+---@return BibEntry
+local function entry_value(_, entry) return entry end
+
 --- Get entries whose key starts with a prefix (case-insensitive)
 ---@param prefix string Case-insensitive citation key prefix.
 ---@return BibEntry[] entries Matching entries.
 function Backend:match(prefix)
   local lower = prefix:lower()
-  return vim.iter(pairs(self.entries)):filter(function(key) return key:lower():find(lower, 1, true) == 1 end):map(function(_, entry) return entry end):totable()
+  ---@param key string
+  ---@return boolean
+  local function matches(key) return key:lower():find(lower, 1, true) == 1 end
+  return vim.iter(pairs(self.entries)):filter(matches):map(entry_value):totable()
 end
 
 --- Get a single entry by key
@@ -60,26 +69,24 @@ function Backend:get(key) return self.entries[key] end
 
 --- Get all entries
 ---@return BibEntry[] entries All entries in the backend.
-function Backend:all()
-  return vim.iter(pairs(self.entries)):map(function(_, e) return e end):totable()
-end
+function Backend:all() return vim.iter(pairs(self.entries)):map(entry_value):totable() end
 
 --- Search entries by substring (case-insensitive, matches key/title/author)
 ---@param query string Case-insensitive text to find.
 ---@return BibEntry[] entries Matching entries.
 function Backend:search(query)
   local lower = query:lower()
-  return vim
-    .iter(pairs(self.entries))
-    :filter(function(_, e)
-      if e.key:lower():find(lower, 1, true) then return true end
-      if e.fields.title and e.fields.title:lower():find(lower, 1, true) then return true end
-      if e.fields.author and e.fields.author:lower():find(lower, 1, true) then return true end
+  ---@param _ string
+  ---@param e BibEntry
+  ---@return boolean
+  local function matches(_, e)
+    if e.key:lower():find(lower, 1, true) then return true end
+    if e.fields.title and e.fields.title:lower():find(lower, 1, true) then return true end
+    if e.fields.author and e.fields.author:lower():find(lower, 1, true) then return true end
 
-      return false
-    end)
-    :map(function(_, e) return e end)
-    :totable()
+    return false
+  end
+  return vim.iter(pairs(self.entries)):filter(matches):map(entry_value):totable()
 end
 
 --- Get go-to-definition location for a key
@@ -92,7 +99,7 @@ function Backend:definition(key)
   if not entry then return end
 
   return {
-    uri = vim.uri_from_fname(self.path),
+    uri = vim.uri.from_fname(self.path),
     range = {
       start = { line = entry.line - 1, character = 0 },
       ["end"] = { line = entry.line - 1, character = 0 },

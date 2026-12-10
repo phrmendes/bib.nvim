@@ -306,12 +306,22 @@ function zotero:load(_)
   state.entries = entries
 end
 
+--- Return a Zotero entry from a key-value pair.
+---@param _ string
+---@param entry ZoteroEntry
+---@return ZoteroEntry
+local function entry_value(_, entry) return entry end
+
 --- Get state.entries matching a prefix (case-insensitive, matches citekey)
 ---@param prefix string Case-insensitive citation key prefix.
 ---@return ZoteroEntry[] entries Matching entries.
 function zotero:match(prefix)
   local lower = prefix:lower()
-  return vim.iter(pairs(state.entries)):filter(function(_, e) return e.citekey:lower():find(lower, 1, true) == 1 end):map(function(_, e) return e end):totable()
+  ---@param _ string
+  ---@param entry ZoteroEntry
+  ---@return boolean
+  local function matches(_, entry) return entry.citekey:lower():find(lower, 1, true) == 1 end
+  return vim.iter(pairs(state.entries)):filter(matches):map(entry_value):totable()
 end
 
 --- Search entries by substring (case-insensitive, matches citekey/title/author)
@@ -319,17 +329,17 @@ end
 ---@return ZoteroEntry[] entries Matching entries.
 function zotero:search(query)
   local lower = query:lower()
-  return vim
-    .iter(pairs(state.entries))
-    :filter(function(_, e)
-      if e.citekey:lower():find(lower, 1, true) then return true end
-      if e.fields.title and e.fields.title:lower():find(lower, 1, true) then return true end
-      if e.fields.author and e.fields.author:lower():find(lower, 1, true) then return true end
+  ---@param _ string
+  ---@param e ZoteroEntry
+  ---@return boolean
+  local function matches(_, e)
+    if e.citekey:lower():find(lower, 1, true) then return true end
+    if e.fields.title and e.fields.title:lower():find(lower, 1, true) then return true end
+    if e.fields.author and e.fields.author:lower():find(lower, 1, true) then return true end
 
-      return false
-    end)
-    :map(function(_, e) return e end)
-    :totable()
+    return false
+  end
+  return vim.iter(pairs(state.entries)):filter(matches):map(entry_value):totable()
 end
 
 --- Get a single entry by composite key
@@ -339,9 +349,7 @@ function zotero:get(key) return state.entries[key:gsub(patterns.zotkey_strip, ""
 
 --- Get all entries
 ---@return ZoteroEntry[] entries All loaded entries.
-function zotero:all()
-  return vim.iter(pairs(state.entries)):map(function(_, e) return e end):totable()
-end
+function zotero:all() return vim.iter(pairs(state.entries)):map(entry_value):totable() end
 
 --- Get go-to-definition URI for a key
 ---@param key string Zotero item key or composite citation key.

@@ -186,7 +186,10 @@ end
 T["conceal"]["marks citations outside multiple inline code spans"] = function()
   local line = "@alpha `@ignored` @beta ``@also_ignored`` @gamma"
   local extmarks = setup_conceal(line)
-  local starts = vim.iter({ "@alpha", "@beta", "@gamma" }):map(function(citation) return line:find(citation, 1, true) - 1 end):totable()
+  ---@param citation string
+  ---@return integer
+  local function start(citation) return assert(line:find(citation, 1, true)) - 1 end
+  local starts = vim.iter({ "@alpha", "@beta", "@gamma" }):map(start):totable()
 
   eq(#extmarks, 6)
   eq(col(extmarks, 1), starts[1])
@@ -253,7 +256,9 @@ T["conceal"]["skips spelling on citation keys but checks prose"] = function()
   local zotero = assert(line:find("#zzzxqv", 1, true)) + 1
   local attributes = spell_attributes({ prose, plain, zotero })
 
-  vim.iter(attributes.enabled):each(function(cell) eq(cell.char, "z") end)
+  ---@param cell {char: string, attr: integer}
+  local function check(cell) eq(cell.char, "z") end
+  vim.iter(attributes.enabled):each(check)
   eq(attributes.enabled[1].attr ~= attributes.disabled[1].attr, true)
   eq(attributes.enabled[2].attr, attributes.disabled[2].attr)
   eq(attributes.enabled[3].attr, attributes.disabled[3].attr)

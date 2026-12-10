@@ -84,48 +84,55 @@ end
 local function append_notes(items, notes, params, callback)
   if type(notes) ~= "table" or #notes == 0 then return callback(items) end
 
-  local lines = {} ---@type string[]
-  --- Convert Zotero notes into a code action.
-  ---@param index integer One-indexed note to convert.
-  ---@private
-  local function convert(index)
-    if index > #notes then
-      if #lines > 0 then lines[#lines] = nil end
-      items[#items + 1] = {
-        title = "Get notes from Zotero",
-        kind = "refactor",
-        edit = {
-          changes = {
-            [params.textDocument.uri] = {
-              {
-                range = {
-                  start = { line = params.range["end"].line + 1, character = 0 },
-                  ["end"] = { line = params.range["end"].line + 1, character = 0 },
+  vim.async
+    .run(
+      ---@return nil
+      function()
+        local lines = {} ---@type string[]
+        ---@param entry BibNoteRow
+        local function convert_note(entry)
+          local body = nil ---@type string|nil
+          vim.async.await(
+            ---@param done fun(success: boolean)
+            function(done)
+              require("bib.utils.notes").to_markdown(entry.note, function(text)
+                body = text
+                done(true)
+              end)
+            end
+          )
+          vim.list_extend(lines, vim.split(body or entry.note, "\n"))
+          lines[#lines + 1] = ""
+        end
+
+        local ok, err = pcall(function() vim.iter(notes):each(convert_note) end)
+        if not ok then
+          callback(nil, { code = vim.lsp.protocol.ErrorCodes.InternalError, message = tostring(err) })
+          return nil
+        end
+        if #lines > 0 then lines[#lines] = nil end
+        items[#items + 1] = {
+          title = "Get notes from Zotero",
+          kind = "refactor",
+          edit = {
+            changes = {
+              [params.textDocument.uri] = {
+                {
+                  range = {
+                    start = { line = params.range["end"].line + 1, character = 0 },
+                    ["end"] = { line = params.range["end"].line + 1, character = 0 },
+                  },
+                  newText = table.concat(lines, "\n") .. "\n",
                 },
-                newText = table.concat(lines, "\n") .. "\n",
               },
             },
           },
-        },
-      }
-
-      return callback(items)
-    end
-
-    local note = notes[index].note
-
-    require("bib.utils.notes").to_markdown(note, function(body)
-      local success, convert_err = pcall(function()
-        vim.list_extend(lines, vim.split(body or note, "\n"))
-        lines[#lines + 1] = ""
-        convert(index + 1)
-      end)
-
-      if not success then callback(nil, { code = vim.lsp.protocol.ErrorCodes.InternalError, message = tostring(convert_err) }) end
-    end)
-  end
-
-  convert(1)
+        }
+        callback(items)
+        return nil
+      end
+    )
+    :raise_on_error()
 end
 
 --- Get code actions for a Zotero entry.

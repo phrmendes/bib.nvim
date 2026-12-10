@@ -18,7 +18,10 @@ local SKIP_TYPES = { fenced_code_block = true, code_fence_content = true, code_s
 ---@return boolean inside True if the position is inside code.
 ---@private
 local function in_code(bufnr, row, col, tree)
-  return vim.iter(ipairs({ true, false })):any(function(_, ignore)
+  ---@param _ integer
+  ---@param ignore boolean
+  ---@return boolean
+  local function contains(_, ignore)
     local ok, node = pcall(vim.treesitter.get_node, { bufnr = bufnr, pos = { row, col }, ignore_injections = ignore })
     if ignore and tree and (not ok or not node) then
       ok, node = pcall(function() return tree:root():named_descendant_for_range(row, col, row, col) end)
@@ -32,7 +35,9 @@ local function in_code(bufnr, row, col, tree)
     end
 
     return false
-  end)
+  end
+
+  return vim.iter(ipairs({ true, false })):any(contains)
 end
 
 --- Update citation conceal marks for a buffer.
@@ -57,21 +62,28 @@ function conceal.setup(bufnr)
 
       local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
 
-      vim.iter(ipairs(lines)):each(function(lnum, line)
+      ---@param lnum integer
+      ---@param line string
+      local function process_line(lnum, line)
         local code = inline_code_ranges(line)
 
         ---@param mark BibConcealMark
         local function apply_mark(mark)
           local col = mark.col + 1
 
-          if vim.iter(ipairs(code)):any(function(_, span) return col >= span.s and col <= span.e end) then return end
+          ---@param _ integer
+          ---@param span {s: integer, e: integer}
+          ---@return boolean
+          local function inside(_, span) return col >= span.s and col <= span.e end
+          if vim.iter(ipairs(code)):any(inside) then return end
 
           if in_code(bufnr, lnum - 1, mark.col, tree) then return end
 
           vim.api.nvim_buf_set_extmark(bufnr, namespace, lnum - 1, mark.col, mark.opts)
         end
         vim.iter(collect_marks(line)):each(apply_mark)
-      end)
+      end
+      vim.iter(ipairs(lines)):each(process_line)
     end,
   })
 end

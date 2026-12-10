@@ -35,7 +35,7 @@ local function add_markdown_case(case)
 
     local response = u.lsp_request(child, "textDocument/definition", { line = #vim.split(content, "\n") - 1, character = 8 })
     eq(response.err, vim.NIL)
-    eq(response.result.uri, vim.uri_from_fname(vim.fs.joinpath(dir, case.expected)))
+    eq(response.result.uri, vim.uri.from_fname(vim.fs.joinpath(dir, case.expected)))
   end
 end
 vim.iter(markdown_inputs):each(add_markdown_case)
@@ -51,7 +51,7 @@ T["markdown"]["ignores a marker with a non-string bibliography"] = function()
 
   local response = u.lsp_request(child, "textDocument/definition", { line = 0, character = 6 })
   eq(response.err, vim.NIL)
-  eq(response.result.uri, vim.uri_from_fname(refs))
+  eq(response.result.uri, vim.uri.from_fname(refs))
 end
 
 T["markdown"]["uses an absolute bibliography path"] = function()
@@ -64,7 +64,7 @@ T["markdown"]["uses an absolute bibliography path"] = function()
 
   local response = u.lsp_request(child, "textDocument/definition", { line = 4, character = 8 })
   eq(response.err, vim.NIL)
-  eq(response.result.uri, vim.uri_from_fname(refs))
+  eq(response.result.uri, vim.uri.from_fname(refs))
 end
 
 T["markdown"]["finds a marker in an ancestor directory"] = function()
@@ -80,7 +80,7 @@ T["markdown"]["finds a marker in an ancestor directory"] = function()
 
   local response = u.lsp_request(child, "textDocument/definition", { line = 2, character = 8 })
   eq(response.err, vim.NIL)
-  eq(response.result.uri, vim.uri_from_fname(refs))
+  eq(response.result.uri, vim.uri.from_fname(refs))
 end
 
 local latex_cases = test.new_set() ---@type table<string, fun()>
@@ -92,23 +92,26 @@ local latex_inputs = {
   { name = "addbibresource keeps its extension", declaration = "\\addbibresource{refs.bib}" },
   { name = "first bibliography declaration wins", declaration = "\\bibliography{refs}\n\\bibliography{other}" },
 }
-vim.iter(latex_inputs):each(function(case)
-  latex_cases[case.name] = function()
-    local dir = u.temp_dir()
-    local tex = vim.fs.joinpath(dir, "paper.tex")
-    local refs = vim.fs.joinpath(dir, "refs.bib")
-    u.write_file(child, refs, entry)
-    u.write_file(child, vim.fs.joinpath(dir, "other.bib"), entry)
-    local lines = vim.split(case.declaration, "\n")
-    local citation_line = #lines + 1
-    u.write_file(child, tex, case.declaration .. "\n\\begin{document}\nSee \\cite{selected}.\n\\end{document}")
-    child.lua(string.format("require('bib').setup({ zotero = { database = %q } }); vim.cmd.edit(%q)", vim.fs.joinpath(dir, "missing.sqlite"), tex))
+vim.iter(latex_inputs):each(
+  ---@param case {name: string, declaration: string}
+  function(case)
+    latex_cases[case.name] = function()
+      local dir = u.temp_dir()
+      local tex = vim.fs.joinpath(dir, "paper.tex")
+      local refs = vim.fs.joinpath(dir, "refs.bib")
+      u.write_file(child, refs, entry)
+      u.write_file(child, vim.fs.joinpath(dir, "other.bib"), entry)
+      local lines = vim.split(case.declaration, "\n")
+      local citation_line = #lines + 1
+      u.write_file(child, tex, case.declaration .. "\n\\begin{document}\nSee \\cite{selected}.\n\\end{document}")
+      child.lua(string.format("require('bib').setup({ zotero = { database = %q } }); vim.cmd.edit(%q)", vim.fs.joinpath(dir, "missing.sqlite"), tex))
 
-    local response = u.lsp_request(child, "textDocument/definition", { line = citation_line, character = 13 })
-    eq(response.err, vim.NIL)
-    eq(response.result.uri, vim.uri_from_fname(refs))
+      local response = u.lsp_request(child, "textDocument/definition", { line = citation_line, character = 13 })
+      eq(response.err, vim.NIL)
+      eq(response.result.uri, vim.uri.from_fname(refs))
+    end
   end
-end)
+)
 
 T["latex"]["preserves an open modified root document"] = function()
   local dir = u.temp_dir()
@@ -125,7 +128,7 @@ T["latex"]["preserves an open modified root document"] = function()
 
   local response = u.lsp_request(child, "textDocument/definition", { line = 2, character = 13 })
   eq(response.err, vim.NIL)
-  eq(response.result.uri, vim.uri_from_fname(refs))
+  eq(response.result.uri, vim.uri.from_fname(refs))
   eq(child.api.nvim_buf_is_valid(root_buf), true)
   eq(child.lua_get(string.format("vim.bo[%d].modified", root_buf)), true)
   eq(vim.list_contains(child.api.nvim_buf_get_lines(root_buf, 0, -1, false), "% unsaved"), true)
@@ -162,7 +165,7 @@ T["latex"]["reports query iteration failures through the command"] = function()
   ))
 
   eq(vim.list_contains(result.messages, "No entries found"), true)
-  eq(vim.iter(result.warnings):any(function(message) return message:find("iteration failed", 1, true) ~= nil end), true)
+  eq(table.concat(result.warnings, "\n"):find("iteration failed", 1, true) ~= nil, true)
 end
 
 T["markdown"]["does not require the LaTeX parser"] = function()
@@ -188,7 +191,7 @@ T["markdown"]["does not require the LaTeX parser"] = function()
   local response = u.lsp_request(child, "textDocument/definition", { line = 4, character = 8 })
   child.lua("vim.treesitter.query.parse = _G.original_query_parse; _G.original_query_parse = nil")
   eq(response.err, vim.NIL)
-  eq(response.result.uri, vim.uri_from_fname(refs))
+  eq(response.result.uri, vim.uri.from_fname(refs))
 end
 
 return T
