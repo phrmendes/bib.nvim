@@ -1,3 +1,7 @@
+## v2.0.0 (2026-12-13)
+### Features
+- require Neovim 0.13 and use vim.async ([d6d80f1](https://github.com/phrmendes/bib.nvim/commit/d6d80f178d7bbbc9c11bffd51dd19d1447a5b5a9))
+
 ## v1.1.3 (2026-11-30)
 ### Fixes
 - preserve search context and enforce strict Lua checks ([dba6259](https://github.com/phrmendes/bib.nvim/commit/dba62597c121ebc956ec9c619736ba0561699246))
