@@ -2,14 +2,9 @@
   description = "bib.nvim Neovim plugin";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-  inputs.neovim-nightly.url = "github:nix-community/neovim-nightly-overlay";
 
   outputs =
-    {
-      self,
-      nixpkgs,
-      neovim-nightly,
-    }:
+    { self, nixpkgs }:
     let
       systems = [
         "x86_64-linux"
@@ -22,11 +17,6 @@
         system:
         let
           pkgs = import nixpkgs { inherit system; };
-          neovim = neovim-nightly.packages.${system}.default;
-          vimUtils = pkgs.vimUtils.override {
-            neovim-unwrapped = neovim;
-            callPackage = pkgs.lib.callPackageWith (pkgs // { neovim-unwrapped = neovim; });
-          };
           grammars = pkgs.tree-sitter.withPlugins (
             p: with p; [
               tree-sitter-bibtex
@@ -42,7 +32,7 @@
               ln -s "${grammars}/$language.so" "$out/parser/$language.so"
             done
           '';
-          plugin = vimUtils.buildVimPlugin {
+          plugin = pkgs.vimUtils.buildVimPlugin {
             pname = "bib-nvim";
             inherit version;
             src = pkgs.lib.cleanSourceWith {
