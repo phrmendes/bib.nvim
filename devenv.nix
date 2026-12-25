@@ -55,7 +55,9 @@ in
     commitizen = {
       enable = true;
       name = "commitizen";
-      entry = "${pkgs.commitizen}/bin/cz check --commit-msg-file";
+      package = pkgs.uv;
+      extraPackages = [ pkgs.python3 ];
+      entry = "${pkgs.uv}/bin/uvx --from commitizen==4.19.4 cz check --commit-msg-file";
       language = "system";
       stages = [ "commit-msg" ];
     };

@@ -29,7 +29,7 @@ if ($product | is-empty) {
 }
 
 let before = open .cz.toml | get tool.commitizen.version
-let bump = nix run --inputs-from . nixpkgs#commitizen -- bump --yes --files-only | complete
+let bump = nix shell --inputs-from . nixpkgs#uv nixpkgs#python3 --command uvx --from 'commitizen==4.19.4' cz bump --yes --files-only | complete
 
 if $bump.exit_code == 21 {
     $'name=(char nl)' | save --append $env.GITHUB_OUTPUT
